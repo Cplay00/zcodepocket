@@ -6,12 +6,216 @@
     android:layout_height="match_parent"
     android:background="@color/shell_bg">
 
-    <!-- Persistent WebView host -->
-    <FrameLayout
-        android:id="@+id/webViewContainer"
+    <!-- Main WebView column (optional slim bar for non-zcode in-app browsing + persistent main WebView) -->
+    <LinearLayout
+        android:id="@+id/webContentColumn"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:visibility="gone" />
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <!-- Slim top bar shown only when main WebView visits external/OAuth hosts -->
+        <LinearLayout
+            android:id="@+id/inAppBrowserBar"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@color/shell_surface"
+            android:elevation="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="8dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/btnBrowserBack"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="后退"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="←"
+                android:textColor="@color/shell_text_primary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvBrowserTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="应用内网页"
+                    android:textColor="@color/shell_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvBrowserHost"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/shell_text_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnReturnToZcode"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_card_rounded"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="返回 ZCode"
+                android:textColor="@color/shell_accent"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnBrowserReload"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="刷新"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="↻"
+                android:textColor="@color/shell_text_primary"
+                android:textSize="17sp" />
+        </LinearLayout>
+
+        <!-- Persistent WebView host -->
+        <FrameLayout
+            android:id="@+id/webViewContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+
+    <!-- In-app secondary WebView overlay for target="_blank" / window.open (shared cookies, main WS stays alive) -->
+    <LinearLayout
+        android:id="@+id/popupBrowserOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/shell_bg"
+        android:clickable="true"
+        android:elevation="12dp"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/popupBrowserBar"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:background="@color/shell_surface"
+            android:elevation="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp">
+
+            <TextView
+                android:id="@+id/btnPopupBack"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="后退"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="←"
+                android:textColor="@color/shell_text_primary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvPopupTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="应用内页面"
+                    android:textColor="@color/shell_text_primary"
+                    android:textSize="13.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvPopupHost"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/shell_text_secondary"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnPopupReload"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="刷新"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="↻"
+                android:textColor="@color/shell_text_primary"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/btnPopupClose"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="关闭"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="×"
+                android:textColor="@color/shell_text_primary"
+                android:textSize="22sp" />
+        </LinearLayout>
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/popupProgressBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            app:indicatorColor="@color/shell_accent"
+            app:trackColor="@android:color/transparent"
+            app:trackThickness="2.5dp" />
+
+        <FrameLayout
+            android:id="@+id/popupWebViewContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
 
     <!-- Subtle top progress bar (only visible during load) -->
     <com.google.android.material.progressindicator.LinearProgressIndicator

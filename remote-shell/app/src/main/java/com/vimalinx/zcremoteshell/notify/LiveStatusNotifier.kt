@@ -199,6 +199,7 @@ class LiveStatusNotifier(
             .setColor(accentColor)
             .setContentTitle(displaySnapshot.sanitizedTitle)
             .setContentText(displaySnapshot.sanitizedDetail)
+            .setSubText(displaySnapshot.islandWord)
             .setOngoing(!displaySnapshot.state.isEnding || includeStopKeepAliveAction)
             .setOnlyAlertOnce(!displaySnapshot.state.isUrgent)
             .setCategory(
@@ -223,7 +224,7 @@ class LiveStatusNotifier(
             builder.setShowWhen(false)
         }
 
-        val focusAttached = XiaomiFocusProtocol.applyFocusExtras(
+        XiaomiFocusProtocol.applyFocusExtras(
             context = app,
             builder = builder,
             snapshot = displaySnapshot,
@@ -233,9 +234,10 @@ class LiveStatusNotifier(
 
         if (Build.VERSION.SDK_INT >= 36) {
             Api36LiveHelper.applyLiveStyle(builder, displaySnapshot, accentColor)
-        } else if (displaySnapshot.state.isBusy && !focusAttached) {
-            // On HyperOS 1 Focus cards, attaching setProgress collapses the 2-line baseInfo layout;
-            // keep indeterminate progress for non-Focus Android 8-15 fallback notifications.
+        } else if (displaySnapshot.state.isBusy) {
+            // On real Focus cards, HyperOS SystemUI replaces the view with Focus RemoteViews;
+            // when downgraded on un-whitelisted builds, indeterminate progress + chronometer + subText
+            // gives clear real-time task progress feedback.
             builder.setProgress(0, 0, true)
         } else {
             builder.setStyle(Notification.BigTextStyle().bigText(displaySnapshot.sanitizedDetail))

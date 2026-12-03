@@ -23,7 +23,7 @@ class LiveStatusProtocolTest {
         assertEquals("2项运行", snap.islandWord)
         assertNull(snap.promotedChipText) // RUNNING + sinceMs lets chronometer render in chip
 
-        val jsonStr = XiaomiFocusProtocol.buildParamJson(snap)
+        val jsonStr = XiaomiFocusProtocol.buildParamJson(snap, protocolVersion = 2)
         assertTrue(jsonStr.toByteArray(StandardCharsets.UTF_8).size <= XiaomiFocusProtocol.PARAM_MAX_BYTES)
 
         val root = JSONObject(jsonStr)
@@ -40,10 +40,35 @@ class LiveStatusProtocolTest {
                 .getJSONObject("picInfo")
                 .getString("pic"),
         )
-        assertEquals(1, paramV2.getJSONObject("baseInfo").getInt("type"))
+        assertEquals(2, paramV2.getJSONObject("baseInfo").getInt("type"))
         assertEquals("重构认证模块并运行测试", paramV2.getJSONObject("baseInfo").getString("title"))
         assertEquals("2项运行", paramV2.getJSONObject("hintInfo").getString("title"))
         assertEquals(XiaomiFocusProtocol.PIC_ICON, paramV2.getJSONObject("picInfo").getString("pic"))
+    }
+
+    @Test
+    fun buildsValidHyperOs1ProtocolV1TemplateBaseScene() {
+        val snap = LiveStatusSnapshot(
+            state = AgentLiveState.RUNNING,
+            deviceLabel = "Workstation",
+            taskTitle = "重构认证模块并运行测试",
+            detailText = "Agent 正在执行任务 · 点击查看",
+            runningCount = 1,
+            pendingCount = 0,
+            sinceMs = 1_700_000_000_000L,
+        )
+        val jsonStr = XiaomiFocusProtocol.buildParamJson(snap, protocolVersion = 1)
+        assertTrue(jsonStr.toByteArray(StandardCharsets.UTF_8).size <= XiaomiFocusProtocol.PARAM_MAX_BYTES)
+
+        val root = JSONObject(jsonStr)
+        assertEquals(1, root.getInt("protocol"))
+        assertEquals(XiaomiFocusProtocol.SCENE_TEMPLATE_BASE, root.getString("scene"))
+        assertEquals("重构认证模块并运行测试", root.getString("title"))
+        assertEquals("Agent 正在执行任务 · 点击查看", root.getString("content"))
+        assertEquals("执行中", root.getString("desc1"))
+        assertEquals("执行中 · 重构认证模块并运行测试", root.getString("ticker"))
+        assertEquals(true, root.getBoolean("updatable"))
+        assertEquals(false, root.getBoolean("enableFloat"))
     }
 
     @Test
@@ -75,8 +100,10 @@ class LiveStatusProtocolTest {
             detailText = huge,
             runningCount = 1,
         )
-        val jsonStr = XiaomiFocusProtocol.buildParamJson(snap)
-        assertTrue(jsonStr.toByteArray(StandardCharsets.UTF_8).size <= XiaomiFocusProtocol.PARAM_MAX_BYTES)
+        val jsonV1 = XiaomiFocusProtocol.buildParamJson(snap, protocolVersion = 1)
+        assertTrue(jsonV1.toByteArray(StandardCharsets.UTF_8).size <= XiaomiFocusProtocol.PARAM_MAX_BYTES)
+        val jsonV2 = XiaomiFocusProtocol.buildParamJson(snap, protocolVersion = 2)
+        assertTrue(jsonV2.toByteArray(StandardCharsets.UTF_8).size <= XiaomiFocusProtocol.PARAM_MAX_BYTES)
     }
 
     @Test

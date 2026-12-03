@@ -20,6 +20,8 @@ import android.view.ViewConfiguration
 import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -88,6 +90,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
 
         setupInsets()
         setupOnboardingControls()
+        setupInAppBrowserControls()
         setupUpdateBanner()
         setupEdgeHandle()
         setupBackNavigation()
@@ -108,8 +111,12 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         super.onResume()
         // Never reload WebView on resume; keep DOM/WSS alive seamlessly!
         if (showingWebMode) {
-            val state = app.webViewHolder.getRuntimeState()
-            applySystemBarsTheme(state.themeSurface, state.themeColor)
+            if (app.webViewHolder.hasActivePopup()) {
+                applyOnboardingTheme()
+            } else {
+                val state = app.webViewHolder.getRuntimeState()
+                applySystemBarsTheme(state.themeSurface, state.themeColor)
+            }
             updateEdgeHandleVisibility()
             if (app.webViewHolder.pendingUpdateKey != null) {
                 binding.updateBanner.visibility = View.VISIBLE
@@ -169,6 +176,36 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         }
         binding.btnDismissUpdate.setOnClickListener {
             binding.updateBanner.visibility = View.GONE
+        }
+    }
+
+    private fun setupInAppBrowserControls() {
+        binding.btnBrowserBack.setOnClickListener {
+            if (app.webViewHolder.canGoBack()) {
+                app.webViewHolder.goBack()
+            } else {
+                app.webViewHolder.returnToActiveProfile()
+            }
+        }
+        binding.btnReturnToZcode.setOnClickListener {
+            app.webViewHolder.returnToActiveProfile()
+        }
+        binding.btnBrowserReload.setOnClickListener {
+            app.webViewHolder.reloadCurrent(bypassHtmlCache = false)
+        }
+
+        binding.btnPopupBack.setOnClickListener {
+            if (app.webViewHolder.canPopupGoBack()) {
+                app.webViewHolder.goPopupBack()
+            } else {
+                app.webViewHolder.closePopupWebView()
+            }
+        }
+        binding.btnPopupReload.setOnClickListener {
+            app.webViewHolder.reloadPopup()
+        }
+        binding.btnPopupClose.setOnClickListener {
+            app.webViewHolder.closePopupWebView()
         }
     }
 
@@ -267,6 +304,14 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
                         existingSheet.dismiss()
                         return
                     }
+                    if (app.webViewHolder.hasActivePopup()) {
+                        if (app.webViewHolder.canPopupGoBack()) {
+                            app.webViewHolder.goPopupBack()
+                        } else {
+                            app.webViewHolder.closePopupWebView()
+                        }
+                        return
+                    }
                     if (showingWebMode) {
                         if (app.webViewHolder.canGoBack()) {
                             app.webViewHolder.goBack()
@@ -322,7 +367,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
     private fun enterWebMode(profile: DeviceProfile, forceReload: Boolean = false) {
         showingWebMode = true
         binding.onboardingContainer.visibility = View.GONE
-        binding.webViewContainer.visibility = View.VISIBLE
+        binding.webContentColumn.visibility = View.VISIBLE
         updateEdgeHandleVisibility()
 
         val state = app.webViewHolder.getRuntimeState()
@@ -337,7 +382,10 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
 
     private fun enterOnboardingMode() {
         showingWebMode = false
-        binding.webViewContainer.visibility = View.GONE
+        app.webViewHolder.closePopupWebView()
+        binding.webContentColumn.visibility = View.GONE
+        binding.inAppBrowserBar.visibility = View.GONE
+        binding.popupBrowserOverlay.visibility = View.GONE
         binding.topProgressBar.visibility = View.GONE
         binding.updateBanner.visibility = View.GONE
         binding.edgeHandleContainer.visibility = View.GONE
@@ -414,8 +462,8 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
     }
 
     private fun updateEdgeHandleVisibility() {
-        binding.edgeHandleContainer.visibility =
-            if (showingWebMode && app.prefs.showEdgeHandle) View.VISIBLE else View.GONE
+        val visible = showingWebMode && app.prefs.showEdgeHandle && !app.webViewHolder.hasActivePopup()
+        binding.edgeHandleContainer.visibility = if (visible) View.VISIBLE else View.GONE
         binding.edgeHandleContainer.post { updateEdgeHandleGestureExclusion() }
     }
 
@@ -433,6 +481,15 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
 
         val pillTint = if (isLight) Color.parseColor("#7A161616") else Color.parseColor("#88FFFFFF")
         binding.edgeHandleBar.background?.mutate()?.setTint(pillTint)
+
+        val barBg = if (isLight) Color.parseColor("#F4F4F6") else Color.parseColor("#1F1F1F")
+        val barPrimary = if (isLight) Color.parseColor("#161616") else Color.parseColor("#F4F4F5")
+        val barSecondary = if (isLight) Color.parseColor("#666666") else Color.parseColor("#A1A1AA")
+        binding.inAppBrowserBar.setBackgroundColor(barBg)
+        binding.btnBrowserBack.setTextColor(barPrimary)
+        binding.tvBrowserTitle.setTextColor(barPrimary)
+        binding.tvBrowserHost.setTextColor(barSecondary)
+        binding.btnBrowserReload.setTextColor(barPrimary)
     }
 
     private fun applyOnboardingTheme() {
@@ -509,6 +566,67 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         if (showingWebMode) {
             applySystemBarsTheme(surface, colorHex)
         }
+    }
+
+    override fun onMainPageStateChanged(
+        url: String?,
+        title: String?,
+        isOfficialHost: Boolean,
+        canGoBack: Boolean,
+    ) {
+        if (!showingWebMode) return
+        val showBar = !isOfficialHost && !url.isNullOrBlank() && !url.equals("about:blank", ignoreCase = true)
+        binding.inAppBrowserBar.visibility = if (showBar) View.VISIBLE else View.GONE
+        if (showBar) {
+            val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+            binding.tvBrowserHost.text = host
+            binding.tvBrowserTitle.text = title?.takeIf { it.isNotBlank() && it != url } ?: host.ifBlank { "应用内网页" }
+            binding.btnBrowserBack.alpha = if (canGoBack) 1.0f else 0.72f
+        }
+    }
+
+    override fun onOpenPopupWebView(popupWebView: WebView) {
+        if (!showingWebMode) return
+        val currentParent = popupWebView.parent as? ViewGroup
+        if (currentParent != null && currentParent !== binding.popupWebViewContainer) {
+            currentParent.removeView(popupWebView)
+        }
+        binding.popupWebViewContainer.removeAllViews()
+        binding.popupWebViewContainer.addView(
+            popupWebView,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        binding.popupBrowserOverlay.visibility = View.VISIBLE
+        binding.popupProgressBar.visibility = View.GONE
+        updateEdgeHandleVisibility()
+        applyOnboardingTheme()
+    }
+
+    override fun onPopupPageStateChanged(url: String?, title: String?, canGoBack: Boolean) {
+        val host = url?.let { runCatching { Uri.parse(it).host.orEmpty() }.getOrDefault("") }.orEmpty()
+        binding.tvPopupHost.text = host
+        binding.tvPopupTitle.text = title?.takeIf { it.isNotBlank() && it != url } ?: host.ifBlank { "应用内页面" }
+        binding.btnPopupBack.alpha = if (canGoBack) 1.0f else 0.45f
+    }
+
+    override fun onPopupProgressChanged(progress: Int) {
+        if (binding.popupBrowserOverlay.visibility != View.VISIBLE) return
+        if (progress in 1..99) {
+            binding.popupProgressBar.visibility = View.VISIBLE
+            binding.popupProgressBar.setProgressCompat(progress, true)
+        } else {
+            binding.popupProgressBar.visibility = View.GONE
+        }
+    }
+
+    override fun onClosePopupWebView() {
+        binding.popupWebViewContainer.removeAllViews()
+        binding.popupBrowserOverlay.visibility = View.GONE
+        binding.popupProgressBar.visibility = View.GONE
+        updateEdgeHandleVisibility()
     }
 
     override fun onUpstreamUpdateReady(cacheKey: String, prefetchedCount: Int) {

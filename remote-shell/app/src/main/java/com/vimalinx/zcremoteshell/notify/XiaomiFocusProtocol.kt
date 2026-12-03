@@ -22,15 +22,22 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
- * Xiaomi HyperOS Focus Notification (焦点通知 / 超级岛) protocol encoder & capability detector.
+ * Dual-generation Xiaomi HyperOS Focus Notification (焦点通知 / 超级岛) protocol encoder & detector.
  *
- * Uses HyperOS Focus param_v2 JSON schema with strict 3072-byte UTF-8 cap, lockscreen privacy
- * redaction, compact island bitmap sizing (<= 128px), and off-main-thread cached SystemUI checks.
+ * - HyperOS 1 (`notification_focus_protocol == 1`): emits Focus Protocol v1 top-level template
+ *   (`protocol=1`, `scene="templateBaseScene"`, `title`, `content`, `desc1`, `ticker`, `pic_large`)
+ *   matching `MIUISystemUIPlugin`'s `FocusTemplate` / `TemplateBase`.
+ * - HyperOS 2 / 3 (`notification_focus_protocol >= 2`): emits `param_v2` + `param_island`
+ *   (`baseInfo`, `hintInfo`, `picInfo`, `bigIslandArea` / `smallIslandArea`, `pic_icon`).
+ * - Strictly enforces the 3072-byte UTF-8 cap, lockscreen privacy redaction, compact icon bitmaps
+ *   (<= 128px), and off-main-thread cached SystemUI IPC checks.
  */
 object XiaomiFocusProtocol {
     const val EXTRA_PARAM = "miui.focus.param"
     const val EXTRA_PICS = "miui.focus.pics"
     const val PIC_ICON = "miui.focus.pic_icon"
+    const val PIC_LARGE = "miui.focus.pic_large"
+    const val SCENE_TEMPLATE_BASE = "templateBaseScene"
     const val PARAM_MAX_BYTES = 3072
 
     private const val PROTOCOL_SETTING = "notification_focus_protocol"
@@ -94,20 +101,35 @@ object XiaomiFocusProtocol {
         return allowed
     }
 
-    fun buildParamJson(snapshot: LiveStatusSnapshot, redactForLockscreen: Boolean = false): String {
+    /**
+     * Encodes `miui.focus.param` using the protocol generation matching the target HyperOS build:
+     * - [protocolVersion] == 1 -> HyperOS 1 top-level `templateBaseScene` schema.
+     * - [protocolVersion] >= 2 -> HyperOS 2 / 3 `param_v2` + `param_island` schema.
+     */
+    fun buildParamJson(
+        snapshot: LiveStatusSnapshot,
+        protocolVersion: Int = 2,
+        redactForLockscreen: Boolean = false,
+    ): String {
         val word = snapshot.islandWord
-        var title = if (redactForLockscreen) "ZCode Remote" else snapshot.sanitizedTitle
-        var content = if (redactForLockscreen) snapshot.publicLockscreenText else snapshot.sanitizedDetail
+        var title = (if (redactForLockscreen) "ZCode Remote" else snapshot.sanitizedTitle)
+            .ifBlank { "ZCode Remote" }
+        var content = (if (redactForLockscreen) snapshot.publicLockscreenText else snapshot.sanitizedDetail)
+            .ifBlank { word }
         while (true) {
-            val json = encodeParamV2(snapshot, word, title, content)
+            val json = if (protocolVersion <= 1) {
+                encodeProtocolV1(snapshot, word, title, content)
+            } else {
+                encodeParamV2(snapshot, word, title, content)
+            }
             val byteSize = json.toByteArray(StandardCharsets.UTF_8).size
-            if (byteSize <= PARAM_MAX_BYTES || (title.length <= 8 && content.isEmpty())) {
+            if (byteSize <= PARAM_MAX_BYTES || (title.length <= 8 && content.length <= 4)) {
                 return json
             }
-            if (content.isNotEmpty()) {
-                content = content.take(content.length / 2)
+            if (content.length > 4) {
+                content = content.take((content.length / 2).coerceAtLeast(4))
             } else {
-                title = title.take(title.length / 2)
+                title = title.take((title.length / 2).coerceAtLeast(8))
             }
         }
     }
@@ -131,12 +153,18 @@ object XiaomiFocusProtocol {
             km != null && (km.isDeviceLocked || km.isKeyguardLocked)
         }.getOrDefault(false)
 
+        val icon = getOrCreateIslandIcon(context)
         val picsBundle = Bundle().apply {
-            putParcelable(PIC_ICON, getOrCreateIslandIcon(context))
+            // HyperOS 1 TemplateBase reads miui.focus.pic_large; HyperOS 2/3 param_island reads miui.focus.pic_icon
+            putParcelable(PIC_LARGE, icon)
+            putParcelable(PIC_ICON, icon)
         }
         builder.addExtras(
             Bundle().apply {
-                putString(EXTRA_PARAM, buildParamJson(snapshot, redactForLockscreen = isLocked))
+                putString(
+                    EXTRA_PARAM,
+                    buildParamJson(snapshot, protocolVersion = proto, redactForLockscreen = isLocked),
+                )
                 putBundle(EXTRA_PICS, picsBundle)
             },
         )
@@ -199,6 +227,41 @@ object XiaomiFocusProtocol {
         return Icon.createWithBitmap(bmp).also { cachedIcon = it }
     }
 
+    /**
+     * HyperOS 1 (`protocol == 1`) Focus Protocol v1 payload consumed by `MIUISystemUIPlugin`
+     * (`FocusTemplateKt.covert` -> `TemplateBase`).
+     */
+    private fun encodeProtocolV1(
+        snapshot: LiveStatusSnapshot,
+        word: String,
+        title: String,
+        content: String,
+    ): String {
+        val tickerText = if (title.startsWith(word)) title else "$word · $title"
+        val (lightColor, darkColor) = when (snapshot.state) {
+            AgentLiveState.WAITING_APPROVAL -> "#D97706" to "#FBBF24"
+            AgentLiveState.ERROR -> "#DC2626" to "#F87171"
+            AgentLiveState.COMPLETED -> "#16A34A" to "#4ADE80"
+            else -> "#2563EB" to "#60A5FA"
+        }
+        return JSONObject().apply {
+            put("protocol", 1)
+            put("scene", SCENE_TEMPLATE_BASE)
+            put("title", title)
+            put("content", content)
+            put("desc1", word)
+            put("ticker", tickerText)
+            put("updatable", true)
+            put("enableFloat", snapshot.state.isUrgent)
+            put("showSmallIcon", false)
+            put("colorTitle", lightColor)
+            put("colorTitleDark", darkColor)
+        }.toString()
+    }
+
+    /**
+     * HyperOS 2 / HyperOS 3 (`protocol >= 2`) `param_v2` + `param_island` payload.
+     */
     private fun encodeParamV2(
         snapshot: LiveStatusSnapshot,
         word: String,
@@ -220,7 +283,7 @@ object XiaomiFocusProtocol {
             put("smallIslandArea", JSONObject().put("picInfo", JSONObject().put("type", 1).put("pic", PIC_ICON)))
         }
         val baseInfo = JSONObject().apply {
-            put("type", 1)
+            put("type", 2)
             put("title", title)
             put("content", content)
         }

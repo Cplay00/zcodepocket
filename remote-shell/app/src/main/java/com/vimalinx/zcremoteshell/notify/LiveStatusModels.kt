@@ -126,8 +126,13 @@ data class LiveCapabilityInfo(
         }
         if (isXiaomiDevice && hyperOsProtocol >= 1) {
             val focusState = when {
-                hyperOsCanShowFocus -> "HyperOS 焦点通知 (v$hyperOsProtocol)：系统已放行"
-                forceHyperOsExtras -> "HyperOS 焦点协议 (v$hyperOsProtocol)：已强制附加参数（兼顾解锁模块/原生降级）"
+                hyperOsProtocol == 1 -> if (hyperOsCanShowFocus || forceHyperOsExtras) {
+                    "HyperOS 焦点协议 (v1)：已按 v1 模板下发（国内版 HyperOS 1 需系统焦点白名单方可升级顶置焦点卡，未放行时以实时进度+计时通知呈现）"
+                } else {
+                    "HyperOS 焦点协议 (v1)：未开启焦点参数，已使用原生实时进度+计时通知"
+                }
+                hyperOsCanShowFocus -> "HyperOS 焦点通知 (v$hyperOsProtocol)：系统已放行（param_v2 超级岛模板）"
+                forceHyperOsExtras -> "HyperOS 焦点协议 (v$hyperOsProtocol)：已下发 param_v2 模板（兼顾解锁模块 / 原生降级）"
                 else -> "HyperOS 焦点协议 (v$hyperOsProtocol)：未在系统白名单，已自动启用原生实时进度通知"
             }
             parts.add(focusState)

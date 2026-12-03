@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
 import android.content.MutableContextWrapper
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -27,7 +28,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.browser.customtabs.CustomTabsIntent
 import com.vimalinx.zcremoteshell.BuildConfig
 import com.vimalinx.zcremoteshell.R
 import com.vimalinx.zcremoteshell.RemoteShellApp
@@ -50,15 +50,17 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Hardened process-scoped single persistent WebView holder:
- * - Blocks subresource SSRF (rejects unsafe/private/cleartext subresources with 403).
- * - Hardened single-shot popup interceptor with watchdog teardown.
- * - In-app HTTPS-only OkHttp downloader with safeDns, hop-by-hop redirect validation,
- *   and zero cross-origin cookie leakage.
- * - Safe renderer-crash recovery with retry cap and foreground gating.
+ * Hardened process-scoped WebView engine holder:
+ * - Keeps 100% of safe HTTPS web navigations and target="_blank" / window.open() popups inside the
+ *   app's own WebView engine (shared CookieManager & cache, zero external browser fragmentation).
+ * - target="_blank" / window.open() runs in a visible in-app secondary WebView overlay so the main
+ *   ZCode Remote WebView & WebSocket stay alive underneath with zero reload.
+ * - Origin-pins the zcodeShell bridge strictly to https://zcode.z.ai; third-party pages and popups
+ *   never receive bridge access and still enforce UrlSafetyGuard SSRF/cleartext blocking.
+ * - In-app HTTPS-only OkHttp downloader with safeDns, hop-by-hop redirect validation, and zero
+ *   cross-origin cookie leakage.
  */
 class RemoteWebViewHolder(
     private val app: RemoteShellApp,
@@ -69,7 +71,12 @@ class RemoteWebViewHolder(
     interface HostCallbacks {
         fun onProgressChanged(progress: Int)
         fun onThemeChanged(surface: String, colorHex: String)
+        fun onMainPageStateChanged(url: String?, title: String?, isOfficialHost: Boolean, canGoBack: Boolean)
         fun onUpstreamUpdateReady(cacheKey: String, prefetchedCount: Int)
+        fun onOpenPopupWebView(popupWebView: WebView)
+        fun onPopupPageStateChanged(url: String?, title: String?, canGoBack: Boolean)
+        fun onPopupProgressChanged(progress: Int)
+        fun onClosePopupWebView()
         fun onShowFileChooser(
             callback: ValueCallback<Array<Uri>>,
             params: WebChromeClient.FileChooserParams,
@@ -77,11 +84,20 @@ class RemoteWebViewHolder(
         fun onStatusToast(message: String)
     }
 
+    private sealed class InAppRouteDecision {
+        data object AllowInPlace : InAppRouteDecision()
+        data class LoadUpgradedHttps(val httpsUrl: String) : InAppRouteDecision()
+        data class OpenSystemContactIntent(val uri: Uri) : InAppRouteDecision()
+        data class Block(val reason: String?) : InAppRouteDecision()
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var contextWrapper: MutableContextWrapper? = null
     private var webView: WebView? = null
+    private var popupContextWrapper: MutableContextWrapper? = null
+    private var activePopupWebView: WebView? = null
     private var hostCallbacks: HostCallbacks? = null
     private var attachedActivity: Activity? = null
 
@@ -114,6 +130,56 @@ class RemoteWebViewHolder(
 
     fun getCurrentProfile(): DeviceProfile? = currentProfile
 
+    fun getCurrentMainUrl(): String? = webView?.url
+
+    fun isMainOnOfficialHost(): Boolean = isOfficialHostUrl(webView?.url)
+
+    fun hasActivePopup(): Boolean = activePopupWebView != null
+
+    fun canPopupGoBack(): Boolean = activePopupWebView?.canGoBack() == true
+
+    fun goPopupBack() {
+        activePopupWebView?.goBack()
+    }
+
+    fun reloadPopup() {
+        activePopupWebView?.reload()
+    }
+
+    fun closePopupWebView() {
+        mainHandler.post {
+            val popup = activePopupWebView ?: return@post
+            activePopupWebView = null
+            popupContextWrapper?.baseContext = app.applicationContext
+            popupContextWrapper = null
+            runCatching { CookieManager.getInstance().flush() }
+            destroyPopupCleanly(popup)
+            hostCallbacks?.onClosePopupWebView()
+            // Re-sync main page theme & browser bar state after popup closes
+            webView?.let { mainView ->
+                notifyMainPageState(mainView, mainView.url)
+                if (isOfficialHostUrl(mainView.url)) {
+                    hostCallbacks?.onThemeChanged(runtimeState.themeSurface, runtimeState.themeColor)
+                } else {
+                    syncNonOfficialPageSurface(mainView)
+                }
+            }
+        }
+    }
+
+    private fun destroyPopupCleanly(popup: WebView) {
+        runCatching { (popup.parent as? ViewGroup)?.removeView(popup) }
+        runCatching {
+            popup.stopLoading()
+            popup.webChromeClient = null
+            popup.webViewClient = WebViewClient()
+            popup.setDownloadListener(null)
+            popup.clearHistory()
+            popup.removeAllViews()
+            popup.destroy()
+        }
+    }
+
     fun attach(container: ViewGroup, activity: Activity, callbacks: HostCallbacks) {
         attachedActivity = activity
         hostCallbacks = callbacks
@@ -135,6 +201,15 @@ class RemoteWebViewHolder(
             )
         }
 
+        // Re-attach an active in-app popup across activity recreation if one exists
+        activePopupWebView?.let { popup ->
+            popupContextWrapper?.baseContext = activity
+            callbacks.onOpenPopupWebView(popup)
+            callbacks.onPopupPageStateChanged(popup.url, popup.title, popup.canGoBack())
+        }
+
+        notifyMainPageState(view, view.url)
+
         if (needsDeferredRecoveryReload) {
             needsDeferredRecoveryReload = false
             currentProfile?.let { loadProfileIfNeeded(it, forceReload = true) }
@@ -147,6 +222,8 @@ class RemoteWebViewHolder(
             hostCallbacks = null
             (webView?.parent as? ViewGroup)?.removeView(webView)
             contextWrapper?.baseContext = app.applicationContext
+            (activePopupWebView?.parent as? ViewGroup)?.removeView(activePopupWebView)
+            popupContextWrapper?.baseContext = app.applicationContext
         }
     }
 
@@ -169,13 +246,20 @@ class RemoteWebViewHolder(
         view.loadUrl(profile.rawUrl)
     }
 
+    fun returnToActiveProfile() {
+        val view = webView ?: return
+        val profile = currentProfile ?: return
+        closePopupWebView()
+        view.loadUrl(profile.rawUrl)
+    }
+
     fun reloadCurrent(bypassHtmlCache: Boolean = false) {
         val view = webView ?: return
         val profile = currentProfile
         if (bypassHtmlCache) {
             assetCache.requestBypassNextHtmlLoad()
         }
-        if (bypassHtmlCache && profile != null) {
+        if (bypassHtmlCache && profile != null && isOfficialHostUrl(view.url)) {
             view.loadUrl(profile.rawUrl)
         } else {
             view.reload()
@@ -227,6 +311,7 @@ class RemoteWebViewHolder(
     fun resetSession() {
         currentProfile = null
         liveStatusNotifier.clearAll()
+        closePopupWebView()
         mainHandler.post {
             clearHistoryOnNextPageFinished = true
             webView?.apply {
@@ -255,32 +340,17 @@ class RemoteWebViewHolder(
             isVerticalScrollBarEnabled = true
             setBackgroundColor(parseColorOrDefault(prefs.lastThemeColor, Color.parseColor("#161616")))
 
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                cacheMode = WebSettings.LOAD_DEFAULT
-                useWideViewPort = true
-                loadWithOverviewMode = true
-                setSupportZoom(false)
-                builtInZoomControls = false
-                displayZoomControls = false
-                setSupportMultipleWindows(true)
-                javaScriptCanOpenWindowsAutomatically = false
-                allowFileAccess = false
-                allowContentAccess = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                mediaPlaybackRequiresUserGesture = false
-                textZoom = 100
-            }
+            configureCommonWebSettings(settings, supportZoom = false)
 
             val currentWebView = this
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
-                setAcceptThirdPartyCookies(currentWebView, false)
+                // Keep cookies unified across ZCode + OAuth/SSO/captcha & linked in-app web pages
+                setAcceptThirdPartyCookies(currentWebView, true)
             }
 
-            webViewClient = createWebViewClient()
-            webChromeClient = createWebChromeClient()
+            webViewClient = createMainWebViewClient()
+            webChromeClient = createMainWebChromeClient()
             setDownloadListener(createDownloadListener())
         }
 
@@ -296,7 +366,9 @@ class RemoteWebViewHolder(
                     mainHandler.post {
                         val activeView = webView ?: return@post
                         activeView.setBackgroundColor(parseColorOrDefault(color, Color.parseColor("#161616")))
-                        hostCallbacks?.onThemeChanged(surface, color)
+                        if (activePopupWebView == null && isOfficialHostUrl(activeView.url)) {
+                            hostCallbacks?.onThemeChanged(surface, color)
+                        }
                     }
                 }
 
@@ -340,7 +412,28 @@ class RemoteWebViewHolder(
         return created
     }
 
-    private fun createWebViewClient(): WebViewClient = object : WebViewClient() {
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureCommonWebSettings(webSettings: WebSettings, supportZoom: Boolean) {
+        webSettings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(supportZoom)
+            builtInZoomControls = supportZoom
+            displayZoomControls = false
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mediaPlaybackRequiresUserGesture = false
+            textZoom = 100
+        }
+    }
+
+    private fun createMainWebViewClient(): WebViewClient = object : WebViewClient() {
         override fun shouldInterceptRequest(
             view: WebView,
             request: WebResourceRequest,
@@ -359,18 +452,38 @@ class RemoteWebViewHolder(
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url ?: return true
-            if (OfficialLinkParser.isInAppAllowedNavigation(uri)) {
-                return false
-            }
             if (!request.isForMainFrame) {
-                return true
+                // Allow safe HTTPS / about:blank inside iframes (OAuth/captcha/SSO); block SSRF/cleartext
+                val scheme = uri.scheme?.lowercase().orEmpty()
+                return !(scheme == "about" || UrlSafetyGuard.isSafeUrl(uri.toString(), requireHttps = true))
             }
-            val scheme = uri.scheme?.lowercase().orEmpty()
-            if ((scheme == "mailto" || scheme == "tel") && !request.hasGesture()) {
-                return true
+            return when (val decision = evaluateInAppNavigation(uri, request.hasGesture())) {
+                InAppRouteDecision.AllowInPlace -> false
+                is InAppRouteDecision.LoadUpgradedHttps -> {
+                    view.loadUrl(decision.httpsUrl)
+                    true
+                }
+                is InAppRouteDecision.OpenSystemContactIntent -> {
+                    launchContactIntent(decision.uri)
+                    true
+                }
+                is InAppRouteDecision.Block -> {
+                    decision.reason?.let { msg ->
+                        mainHandler.post { hostCallbacks?.onStatusToast(msg) }
+                    }
+                    true
+                }
             }
-            openExternalUri(uri)
-            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            super.onPageStarted(view, url, favicon)
+            notifyMainPageState(view, url)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            super.doUpdateVisitedHistory(view, url, isReload)
+            notifyMainPageState(view, url)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -380,12 +493,16 @@ class RemoteWebViewHolder(
                 view.clearHistory()
             }
             runCatching { CookieManager.getInstance().flush() }
-            val loadedHost = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
-            if (OfficialLinkParser.OFFICIAL_HOST.equals(loadedHost, ignoreCase = true)) {
+            notifyMainPageState(view, url)
+            if (isOfficialHostUrl(url)) {
                 pushRuntimeSettings()
-            } else if (!loadedHost.isNullOrBlank()) {
-                // OAuth pages (zchat.z.ai / chat.z.ai / bigmodel.cn) don't load DocumentStartBridge;
-                // dynamically match status bar to the OAuth page's real surface brightness.
+                if (activePopupWebView == null) {
+                    mainHandler.post {
+                        hostCallbacks?.onThemeChanged(runtimeState.themeSurface, runtimeState.themeColor)
+                    }
+                }
+            } else if (!url.isNullOrBlank() && !url.startsWith("about:")) {
+                // Dynamically match status bar & slim browser bar to OAuth / external page brightness
                 syncNonOfficialPageSurface(view)
             }
         }
@@ -435,10 +552,16 @@ class RemoteWebViewHolder(
         }
     }
 
-    private fun createWebChromeClient(): WebChromeClient = object : WebChromeClient() {
+    private fun createMainWebChromeClient(): WebChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
             mainHandler.post {
                 hostCallbacks?.onProgressChanged(newProgress)
+            }
+        }
+
+        override fun onReceivedTitle(view: WebView?, title: String?) {
+            if (view != null) {
+                notifyMainPageState(view, view.url, overrideTitle = title)
             }
         }
 
@@ -458,59 +581,292 @@ class RemoteWebViewHolder(
         ): Boolean {
             if (!isUserGesture) return false
             val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-            val handled = AtomicBoolean(false)
-            lateinit var tempWebView: WebView
-
-            val destroyOnce = Runnable {
-                runCatching {
-                    tempWebView.stopLoading()
-                    tempWebView.destroy()
-                }
-            }
-
-            fun routeAndDestroy(target: Uri?) {
-                if (!handled.compareAndSet(false, true)) return
-                mainHandler.removeCallbacks(destroyOnce)
-                if (target != null) {
-                    if (OfficialLinkParser.isInAppAllowedNavigation(target)) {
-                        webView?.loadUrl(target.toString())
-                    } else {
-                        openExternalUri(target)
-                    }
-                }
-                mainHandler.post(destroyOnce)
-            }
-
-            tempWebView = WebView(app.applicationContext).apply {
-                settings.apply {
-                    javaScriptEnabled = false
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                }
-                val popupRef = this
-                runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(popupRef, false) }
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse {
-                        return forbiddenEmptyResponse()
-                    }
-
-                    override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
-                        routeAndDestroy(request.url)
-                        return true
-                    }
-
-                    override fun onPageStarted(v: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                        routeAndDestroy(url?.let { runCatching { Uri.parse(it) }.getOrNull() })
-                    }
-                }
-            }
-
-            // Guarantee teardown even if popup never triggers navigation
-            mainHandler.postDelayed(destroyOnce, POPUP_WATCHDOG_MS)
-            transport.webView = tempWebView
+            val popup = createInAppPopupWebView()
+            transport.webView = popup
             resultMsg.sendToTarget()
             return true
+        }
+    }
+
+    /**
+     * Spawns a visible secondary WebView inside the app overlay so target="_blank" links and
+     * OAuth popups run inside the exact same WebView engine & CookieManager without detaching
+     * the live ZCode Remote WebView underneath.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createInAppPopupWebView(): WebView {
+        // Tear down any previous popup cleanly before opening the new one
+        activePopupWebView?.let { existing ->
+            activePopupWebView = null
+            popupContextWrapper?.baseContext = app.applicationContext
+            popupContextWrapper = null
+            destroyPopupCleanly(existing)
+        }
+
+        val hostCtx = attachedActivity ?: app.applicationContext
+        val wrapper = MutableContextWrapper(hostCtx)
+        popupContextWrapper = wrapper
+
+        val popup = WebView(wrapper).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isHorizontalScrollBarEnabled = false
+            isVerticalScrollBarEnabled = true
+            configureCommonWebSettings(settings, supportZoom = true)
+
+            val self = this
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(self, true)
+            }
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    v: WebView,
+                    request: WebResourceRequest,
+                ): WebResourceResponse? {
+                    val uri = request.url ?: return null
+                    val scheme = uri.scheme?.lowercase().orEmpty()
+                    if (scheme == "data" || scheme == "blob" || scheme == "about") {
+                        return null
+                    }
+                    if (!UrlSafetyGuard.isSafeUrl(uri.toString(), requireHttps = true)) {
+                        return forbiddenEmptyResponse()
+                    }
+                    return null
+                }
+
+                override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                    val uri = request.url ?: return true
+                    if (!request.isForMainFrame) {
+                        val scheme = uri.scheme?.lowercase().orEmpty()
+                        return !(scheme == "about" || UrlSafetyGuard.isSafeUrl(uri.toString(), requireHttps = true))
+                    }
+                    // If an OAuth popup redirects directly back to official ZCode Remote, hand back to main WebView
+                    if (isOfficialRemoteRoute(uri)) {
+                        mainHandler.post {
+                            webView?.loadUrl(uri.toString())
+                            closePopupWebView()
+                        }
+                        return true
+                    }
+                    return when (val decision = evaluateInAppNavigation(uri, request.hasGesture())) {
+                        InAppRouteDecision.AllowInPlace -> false
+                        is InAppRouteDecision.LoadUpgradedHttps -> {
+                            v.loadUrl(decision.httpsUrl)
+                            true
+                        }
+                        is InAppRouteDecision.OpenSystemContactIntent -> {
+                            launchContactIntent(decision.uri)
+                            true
+                        }
+                        is InAppRouteDecision.Block -> {
+                            decision.reason?.let { msg ->
+                                mainHandler.post { hostCallbacks?.onStatusToast(msg) }
+                            }
+                            true
+                        }
+                    }
+                }
+
+                override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
+                    super.onPageStarted(v, url, favicon)
+                    notifyPopupState(v, url)
+                }
+
+                override fun doUpdateVisitedHistory(v: WebView, url: String?, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(v, url, isReload)
+                    notifyPopupState(v, url)
+                }
+
+                override fun onPageFinished(v: WebView, url: String?) {
+                    super.onPageFinished(v, url)
+                    runCatching { CookieManager.getInstance().flush() }
+                    notifyPopupState(v, url)
+                }
+
+                override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    closePopupWebView()
+                    return true
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(v: WebView?, newProgress: Int) {
+                    mainHandler.post { hostCallbacks?.onPopupProgressChanged(newProgress) }
+                }
+
+                override fun onReceivedTitle(v: WebView?, title: String?) {
+                    if (v != null) notifyPopupState(v, v.url, overrideTitle = title)
+                }
+
+                override fun onCloseWindow(window: WebView?) {
+                    closePopupWebView()
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams,
+                ): Boolean {
+                    return hostCallbacks?.onShowFileChooser(filePathCallback, fileChooserParams) ?: false
+                }
+
+                override fun onCreateWindow(
+                    v: WebView,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?,
+                ): Boolean {
+                    if (!isUserGesture) return false
+                    val hitHref = v.hitTestResult.extra
+                    val candidate = hitHref?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    if (candidate != null) {
+                        routeIntoPopup(v, candidate)
+                        return false
+                    }
+                    // For JS window.open() inside a popup, capture the target URL in-memory and load in the same popup
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    lateinit var captureView: WebView
+                    val destroyed = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val destroyOnce = Runnable {
+                        if (destroyed.compareAndSet(false, true)) {
+                            runCatching {
+                                captureView.stopLoading()
+                                captureView.destroy()
+                            }
+                        }
+                    }
+                    captureView = WebView(app.applicationContext).apply {
+                        settings.javaScriptEnabled = false
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView,
+                                request: WebResourceRequest,
+                            ): WebResourceResponse = forbiddenEmptyResponse()
+
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView,
+                                request: WebResourceRequest,
+                            ): Boolean {
+                                val target = request.url
+                                mainHandler.removeCallbacks(destroyOnce)
+                                if (target != null) {
+                                    mainHandler.post { routeIntoPopup(v, target) }
+                                }
+                                mainHandler.post(destroyOnce)
+                                return true
+                            }
+                        }
+                    }
+                    mainHandler.postDelayed(destroyOnce, 5_000L)
+                    transport.webView = captureView
+                    resultMsg.sendToTarget()
+                    return true
+                }
+            }
+
+            setDownloadListener(createDownloadListener())
+        }
+
+        activePopupWebView = popup
+        mainHandler.post {
+            hostCallbacks?.onOpenPopupWebView(popup)
+            hostCallbacks?.onPopupPageStateChanged(null, "正在打开…", false)
+        }
+        return popup
+    }
+
+    private fun routeIntoPopup(popup: WebView, target: Uri) {
+        if (isOfficialRemoteRoute(target)) {
+            webView?.loadUrl(target.toString())
+            closePopupWebView()
+            return
+        }
+        when (val decision = evaluateInAppNavigation(target, hasGesture = true)) {
+            InAppRouteDecision.AllowInPlace -> popup.loadUrl(target.toString())
+            is InAppRouteDecision.LoadUpgradedHttps -> popup.loadUrl(decision.httpsUrl)
+            is InAppRouteDecision.OpenSystemContactIntent -> launchContactIntent(decision.uri)
+            is InAppRouteDecision.Block -> {
+                decision.reason?.let { hostCallbacks?.onStatusToast(it) }
+            }
+        }
+    }
+
+    private fun evaluateInAppNavigation(uri: Uri, hasGesture: Boolean): InAppRouteDecision {
+        val raw = uri.toString()
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        return when (scheme) {
+            "https" -> {
+                if (UrlSafetyGuard.isSafeUrl(raw, requireHttps = true)) {
+                    InAppRouteDecision.AllowInPlace
+                } else {
+                    InAppRouteDecision.Block("已拦截内网或受限地址，禁止访问")
+                }
+            }
+            "http" -> {
+                val upgraded = uri.buildUpon().scheme("https").build().toString()
+                if (UrlSafetyGuard.isSafeUrl(upgraded, requireHttps = true)) {
+                    InAppRouteDecision.LoadUpgradedHttps(upgraded)
+                } else {
+                    InAppRouteDecision.Block("已拦截非 HTTPS 或内网地址")
+                }
+            }
+            "about" -> {
+                if (raw.equals("about:blank", ignoreCase = true)) {
+                    InAppRouteDecision.AllowInPlace
+                } else {
+                    InAppRouteDecision.Block(null)
+                }
+            }
+            "mailto", "tel" -> {
+                if (hasGesture) {
+                    InAppRouteDecision.OpenSystemContactIntent(uri)
+                } else {
+                    InAppRouteDecision.Block(null)
+                }
+            }
+            else -> InAppRouteDecision.Block("已在应用内拦截外部协议跳转")
+        }
+    }
+
+    private fun launchContactIntent(uri: Uri) {
+        val context = attachedActivity ?: app.applicationContext
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    private fun isOfficialHostUrl(url: String?): Boolean {
+        if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) return true
+        val host = runCatching { Uri.parse(url).host }.getOrNull()
+        return OfficialLinkParser.OFFICIAL_HOST.equals(host, ignoreCase = true)
+    }
+
+    private fun isOfficialRemoteRoute(uri: Uri): Boolean {
+        return OfficialLinkParser.isInAppAllowedNavigation(uri) &&
+            OfficialLinkParser.OFFICIAL_HOST.equals(uri.host, ignoreCase = true) &&
+            uri.path.orEmpty().startsWith("/remote/v")
+    }
+
+    private fun notifyMainPageState(view: WebView, url: String?, overrideTitle: String? = null) {
+        val official = isOfficialHostUrl(url)
+        val title = overrideTitle?.takeIf { it.isNotBlank() } ?: view.title
+        val back = view.canGoBack()
+        mainHandler.post {
+            hostCallbacks?.onMainPageStateChanged(url, title, official, back)
+        }
+    }
+
+    private fun notifyPopupState(view: WebView, url: String?, overrideTitle: String? = null) {
+        val title = overrideTitle?.takeIf { it.isNotBlank() } ?: view.title
+        val back = view.canGoBack()
+        mainHandler.post {
+            hostCallbacks?.onPopupPageStateChanged(url, title, back)
         }
     }
 
@@ -635,37 +991,6 @@ class RemoteWebViewHolder(
         return cleaned.ifEmpty { "zcode_download_${System.currentTimeMillis()}" }
     }
 
-    private fun openExternalUri(uri: Uri) {
-        val context = attachedActivity ?: app.applicationContext
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        try {
-            if (scheme == "https") {
-                if (!UrlSafetyGuard.isSafeUrl(uri.toString(), requireHttps = true)) return
-                val customTabs = CustomTabsIntent.Builder().setShowTitle(true).build()
-                if (context !is Activity) {
-                    customTabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                customTabs.launchUrl(context, uri)
-                return
-            }
-            if (scheme == "mailto" || scheme == "tel") {
-                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
-        } catch (_: Throwable) {
-            if (scheme == "https" && UrlSafetyGuard.isSafeUrl(uri.toString(), requireHttps = true)) {
-                runCatching {
-                    val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    app.startActivity(fallback)
-                }
-            }
-        }
-    }
-
     private fun syncNonOfficialPageSurface(view: WebView) {
         val probeJs = """
             (() => {
@@ -689,7 +1014,9 @@ class RemoteWebViewHolder(
             val fallback = if (surface == "light") "#f5f5f7" else "#161616"
             val color = parts.getOrNull(1)?.takeIf { it.matches(Regex("^#[0-9a-fA-F]{6}$")) } ?: fallback
             mainHandler.post {
-                hostCallbacks?.onThemeChanged(surface, color)
+                if (activePopupWebView == null) {
+                    hostCallbacks?.onThemeChanged(surface, color)
+                }
             }
         }
     }
@@ -708,7 +1035,6 @@ class RemoteWebViewHolder(
     companion object {
         private const val CRASH_WINDOW_MS = 30_000L
         private const val MAX_AUTO_CRASH_RETRIES = 2
-        private const val POPUP_WATCHDOG_MS = 8_000L
         private const val MAX_DOWNLOAD_REDIRECTS = 5
         private const val MAX_DOWNLOAD_BYTES = 100L * 1024L * 1024L
     }
