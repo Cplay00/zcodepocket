@@ -24,9 +24,6 @@ import com.vimalinx.zcremoteshell.model.DeviceProfile
 import com.vimalinx.zcremoteshell.model.KeepAliveMode
 import com.vimalinx.zcremoteshell.model.RevalidateOutcome
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class ControlPanelBottomSheet : BottomSheetDialogFragment() {
     interface Listener {
@@ -91,12 +88,8 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
     private fun bindState() {
         updatingControls = true
         val active = app.profileRepository.getActiveProfile()
-        binding.tvActiveDeviceMeta.text = if (active != null) {
-            val ver = active.appVersion?.let { " · v$it" }.orEmpty()
-            "${active.label} · ${active.redactedSid()}$ver"
-        } else {
-            "未连接设备"
-        }
+        binding.tvActiveDeviceMeta.text = active?.label ?: "未连接"
+        binding.tvActiveDeviceMeta.visibility = if (active != null) View.VISIBLE else View.GONE
 
         renderCacheTelemetryAsync()
         renderLiveCapabilitiesAsync()
@@ -116,6 +109,8 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
         binding.toggleDebounce.check(debounceButtonId)
 
         binding.switchLiveStatus.isChecked = app.prefs.liveStatusNotificationEnabled
+        binding.switchForceFocus.visibility =
+            if (com.vimalinx.zcremoteshell.notify.XiaomiFocusProtocol.isXiaomiFamily()) View.VISIBLE else View.GONE
         binding.switchForceFocus.isChecked = app.prefs.forceHyperOsFocusExtras
         binding.switchSwrHtml.isChecked = app.prefs.swrHtmlEnabled
         binding.switchNotifyBridge.isChecked = app.prefs.notifyBridgeEnabled
@@ -152,13 +147,9 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
                     RevalidateOutcome.UpToDate ->
                         Toast.makeText(requireContext(), R.string.msg_up_to_date, Toast.LENGTH_SHORT).show()
                     is RevalidateOutcome.UpdateStaged ->
-                        Toast.makeText(
-                            requireContext(),
-                            "发现新版本，已预热 ${outcome.prefetchedAssets} 个静态资源",
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        Toast.makeText(requireContext(), "发现新版本", Toast.LENGTH_SHORT).show()
                     is RevalidateOutcome.Failed ->
-                        Toast.makeText(requireContext(), "检查更新失败：${outcome.reason}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(requireContext(), "检查失败", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -220,10 +211,10 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
         }
 
         binding.btnTestLiveNotif.setOnClickListener {
-            val label = app.profileRepository.getActiveProfile()?.label ?: "ZCode Desktop"
+            val label = app.profileRepository.getActiveProfile()?.label ?: "ZCode"
             // Process-scoped 8s auto-revert timer survives dismissing this sheet cleanly
             app.liveStatusNotifier.triggerPreview(label)
-            Toast.makeText(requireContext(), "已推送实时状态预览（8 秒后自动恢复）", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), "已推送预览", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnLiveNotifSettings.setOnClickListener {
@@ -260,13 +251,9 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
 
     private fun renderLiveCapabilitiesAsync() {
         viewLifecycleOwner.lifecycleScope.launch {
-            val currentState = app.liveStatusNotifier.getLatestSnapshot()?.state?.defaultChip ?: "未连接"
             val info = app.liveStatusNotifier.inspectCapabilities()
             if (_binding == null) return@launch
-            binding.tvLiveStatusCapability.text = buildString {
-                appendLine("当前观测状态：$currentState")
-                append(info.summaryText(app.prefs.forceHyperOsFocusExtras))
-            }
+            binding.tvLiveStatusCapability.text = info.summaryText(app.prefs.forceHyperOsFocusExtras)
         }
     }
 
@@ -275,20 +262,11 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
             val stats = app.assetCache.getStatsAsync()
             if (_binding == null) return@launch
             val diskReadable = Formatter.formatShortFileSize(requireContext(), stats.diskBytes)
-            val totalCacheReadable = Formatter.formatShortFileSize(requireContext(), stats.totalAppCacheBytes)
             val total = stats.assetHitCount + stats.assetMissCount
-            val hitText = if (total > 0) {
-                "${stats.assetHitCount} / $total (${stats.hitRatePercent}%)"
+            binding.tvCacheTelemetry.text = if (total > 0) {
+                "命中 ${stats.hitRatePercent}% · $diskReadable"
             } else {
-                "0（等待页面请求）"
-            }
-            val htmlFlag = if (stats.hasCachedHtml) "已缓存 (瞬开命中 ${stats.htmlCacheHits} 次)" else "未缓存"
-            val compressHint = if (stats.compressedEntryCount > 0) " · GZIP 压缩" else ""
-            binding.tvCacheTelemetry.text = buildString {
-                appendLine("本次静态资源命中：$hitText")
-                appendLine("静态磁盘缓存：${stats.assetEntryCount} 个模块 · $diskReadable$compressHint")
-                appendLine("应用总缓存：$totalCacheReadable · 入口 HTML：$htmlFlag")
-                append("版本检查：${stats.lastRevalidateStatus}")
+                diskReadable
             }
         }
     }
@@ -300,14 +278,12 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
         binding.panelDevicesSection.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
 
         val inflater = LayoutInflater.from(requireContext())
-        val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
         for (profile in list) {
             val row = ItemDeviceProfileBinding.inflate(inflater, container, false)
             row.tvDeviceLabel.text = profile.label
             val isActive = profile.id == activeId
             row.tvActiveBadge.visibility = if (isActive) View.VISIBLE else View.GONE
-            val usedAt = if (profile.lastUsedAt > 0L) timeFmt.format(Date(profile.lastUsedAt)) else "未知"
-            row.tvDeviceSub.text = "${profile.redactedSid()} · 最近使用 $usedAt"
+            row.tvDeviceSub.visibility = View.GONE
             row.root.setOnClickListener {
                 dismiss()
                 listener?.onSelectProfile(profile)

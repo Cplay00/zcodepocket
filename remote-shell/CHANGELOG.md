@@ -14,10 +14,14 @@ All notable changes to **ZCode Remote Shell** (`com.vimalinx.zcremoteshell`) are
   - 启动时自动后台原地迁移压缩旧版未压缩 `.bin` 模块，免重新下载。
   - 缓存上限从 `128 MiB` 收紧为 `32 MiB`（清理目标 `20 MiB`），新增 14 天过期旧版本模块与废弃入口 HTML 自动回收；响应头返回 `Cache-Control: private, max-age=0, no-store` 防止 Chromium HTTP 缓存重复存储。
   - 控制面板「清理静态缓存」同步清理 WebView 磁盘缓存（不清除登录 Cookie 与 LocalStorage），并实时展示静态缓存与应用总缓存大小。
-- **HyperOS 1 / 2 / 3 / 4 与 Android 16+ 实时通知双协议适配**：
-  - `XiaomiFocusProtocol` 支持按系统协议版本自动分流：HyperOS 1（`protocol=1`）输出原生 `templateBaseScene` + `miui.focus.pic_large`；HyperOS 2/3/4（`protocol>=2`）输出 `param_v2` + `param_island` + `miui.focus.pic_icon`。
-  - 适配 **Android 16+ / HyperOS 3.1+ / HyperOS 4 超级岛** 原生实时更新（`POST_PROMOTED_NOTIFICATIONS` + `ProgressStyle` + `setShortCriticalText`）：仅在活跃/待处理任务态上岛（空闲保活不占岛），原生实时更新已放行时不强制附加未白名单焦点参数避免冲突。
-  - 降级态（如未在国内版 HyperOS 1 白名单的设备）恢复动态进度条、`subText` 状态徽标与实时计时器，并在控制面板如实展示当前系统协议与权限状态。
+- **实时通知 UI 重构与多系统适配**：
+  - 彻底移除通知卡片右侧 `Z` 图标（取消 `setLargeIcon`、`param_v2.picInfo` 与 HyperOS 1 `pic_large`）。
+  - 借鉴滴滴出行等实时活动视觉规范，重构 HyperOS 2/3/4 `param_v2` 为上下两段式卡片（`baseInfo` 主副标题 + 分割线 + `hintInfo` 状态提示与胶囊操作按钮 `miui.focus.actions`），并在 Android 16+ / HyperOS 4 上采用紧凑两行主副信息 + 状态配色 `ProgressStyle` + 双胶囊操作栏，消除 `subText` 重复行与三按钮拥挤。
+  - 新增 `OemLiveAdapter` 多定制系统适配层：Android 16+ 原生 `POST_PROMOTED_NOTIFICATIONS` / `ProgressStyle` 通用驱动 **HyperOS 3.1/4 超级岛、ColorOS 16 流体云、OriginOS 6 原子岛、One UI 8 实时通知与 Pixel**；定向适配 **HyperOS 1/2/3/4** 与 **Flyme 10/11/12 实况胶囊**。
+- **全应用文案减噪、可拖动悬浮控制按钮与首次气泡向导**：
+  - 清除通知栏（如「切回即续 · 15分钟闲置休眠」「实时焦点已就绪」）、控制面板、配对页及扫码页中的多余描述与冗余小字，核心状态以单行直观呈现。
+  - 控制面板入口升级为半透明磨砂悬浮按钮，支持全屏 2D 自由拖动、松手平滑吸附左/右侧边并持久化位置（动态更新侧边返回手势豁免区）。
+  - 新增首次进入会话时的气泡向导（「点按打开面板，拖动可换位」+「知道了」），操作或关闭后持久隐藏不打扰。
 
 ### Fixed
 - **真实任务运行态精准识别**：修正 `DocumentStartBridge` 对 ZCode Remote v4.1.2 任务行选择器（`[data-task-item-key] .animate-spin` / `[data-testid^="task-item-"] .animate-spin`），并从 `.task-title-marquee-track > span` 精准提取真实任务标题。

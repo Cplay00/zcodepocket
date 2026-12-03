@@ -247,7 +247,7 @@ class RemoteWebViewHolder(
             state = AgentLiveState.CONNECTING,
             deviceLabel = profile.label,
             taskTitle = "",
-            detailText = "正在载入 ZCode Remote…",
+            detailText = "",
             runningCount = 0,
             pendingCount = 0,
         )

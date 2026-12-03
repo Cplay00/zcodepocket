@@ -2,6 +2,7 @@ package com.vimalinx.zcremoteshell.notify
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -25,18 +26,21 @@ import java.util.Locale
  * Dual-generation Xiaomi HyperOS Focus Notification (焦点通知 / 超级岛) protocol encoder & detector.
  *
  * - HyperOS 1 (`notification_focus_protocol == 1`): emits Focus Protocol v1 top-level template
- *   (`protocol=1`, `scene="templateBaseScene"`, `title`, `content`, `desc1`, `ticker`, `pic_large`)
- *   matching `MIUISystemUIPlugin`'s `FocusTemplate` / `TemplateBase`.
- * - HyperOS 2 / 3 (`notification_focus_protocol >= 2`): emits `param_v2` + `param_island`
- *   (`baseInfo`, `hintInfo`, `picInfo`, `bigIslandArea` / `smallIslandArea`, `pic_icon`).
- * - Strictly enforces the 3072-byte UTF-8 cap, lockscreen privacy redaction, compact icon bitmaps
+ *   (`protocol=1`, `scene="templateBaseScene"`, `title`, `content`, `desc1`, `ticker`) with NO
+ *   right-side large icon.
+ * - HyperOS 2 / 3 / 4 (`notification_focus_protocol >= 2`): emits a clean Didi-inspired two-zone
+ *   `param_v2` layout (`baseInfo` + hairline divider + `hintInfo` with rounded capsule `actionInfo`
+ *   bound via `miui.focus.actions`) + `param_island`, intentionally omitting top-level `picInfo`
+ *   so no right-side "Z" icon clutters the card.
+ * - Strictly enforces the 3072-byte UTF-8 cap, lockscreen privacy redaction, compact island bitmaps
  *   (<= 128px), and off-main-thread cached SystemUI IPC checks.
  */
 object XiaomiFocusProtocol {
     const val EXTRA_PARAM = "miui.focus.param"
     const val EXTRA_PICS = "miui.focus.pics"
+    const val EXTRA_ACTIONS = "miui.focus.actions"
     const val PIC_ICON = "miui.focus.pic_icon"
-    const val PIC_LARGE = "miui.focus.pic_large"
+    const val ACTION_PRIMARY = "miui.focus.action_primary"
     const val SCENE_TEMPLATE_BASE = "templateBaseScene"
     const val PARAM_MAX_BYTES = 3072
 
@@ -65,7 +69,7 @@ object XiaomiFocusProtocol {
     }
 
     /**
-     * Returns 1 (HyperOS 1), 2 (HyperOS 2), 3+ (HyperOS 3/超级岛), or 0 elsewhere.
+     * Returns 1 (HyperOS 1), 2 (HyperOS 2), 3+ (HyperOS 3/4 超级岛), or 0 elsewhere.
      */
     fun protocolVersion(context: Context): Int {
         if (!isXiaomiFamily()) return 0
@@ -74,9 +78,6 @@ object XiaomiFocusProtocol {
         }.getOrDefault(0)
     }
 
-    /**
-     * Non-blocking cached lookup safe for main-thread startup paths.
-     */
     fun cachedCanShowFocusOrFalse(): Boolean = cachedCanShow?.second == true
 
     /**
@@ -103,24 +104,35 @@ object XiaomiFocusProtocol {
 
     /**
      * Encodes `miui.focus.param` using the protocol generation matching the target HyperOS build:
-     * - [protocolVersion] == 1 -> HyperOS 1 top-level `templateBaseScene` schema.
-     * - [protocolVersion] >= 2 -> HyperOS 2 / 3 `param_v2` + `param_island` schema.
+     * - [protocolVersion] == 1 -> HyperOS 1 top-level `templateBaseScene` schema (no right-side icon).
+     * - [protocolVersion] >= 2 -> HyperOS 2 / 3 / 4 Didi-style two-zone `param_v2` + `param_island`
+     *   (no right-side `picInfo`, crisp `baseInfo` + divider + `hintInfo` pill action).
      */
     fun buildParamJson(
         snapshot: LiveStatusSnapshot,
         protocolVersion: Int = 2,
         redactForLockscreen: Boolean = false,
+        includePrimaryAction: Boolean = true,
     ): String {
         val word = snapshot.islandWord
         var title = (if (redactForLockscreen) "ZCode Remote" else snapshot.sanitizedTitle)
             .ifBlank { "ZCode Remote" }
         var content = (if (redactForLockscreen) snapshot.publicLockscreenText else snapshot.sanitizedDetail)
             .ifBlank { word }
+        val hintText = if (redactForLockscreen) word else snapshot.bottomHintText
+        val actionTitle = snapshot.primaryActionLabel
         while (true) {
             val json = if (protocolVersion <= 1) {
                 encodeProtocolV1(snapshot, word, title, content)
             } else {
-                encodeParamV2(snapshot, word, title, content)
+                encodeParamV2(
+                    snapshot = snapshot,
+                    word = word,
+                    title = title,
+                    content = content,
+                    hintText = hintText,
+                    actionTitle = if (includePrimaryAction) actionTitle else null,
+                )
             }
             val byteSize = json.toByteArray(StandardCharsets.UTF_8).size
             if (byteSize <= PARAM_MAX_BYTES || (title.length <= 8 && content.length <= 4)) {
@@ -138,10 +150,10 @@ object XiaomiFocusProtocol {
         context: Context,
         builder: Notification.Builder,
         snapshot: LiveStatusSnapshot,
+        primaryActionIntent: PendingIntent?,
         forceAttachOnHyperOs: Boolean,
         allowBlockingCheck: Boolean,
     ): Boolean {
-        // Keep main-thread FGS startup completely IPC-free; worker thread refreshes Focus extras immediately after
         if (!allowBlockingCheck) return false
         val proto = protocolVersion(context)
         if (proto < 1) return false
@@ -153,21 +165,37 @@ object XiaomiFocusProtocol {
             km != null && (km.isDeviceLocked || km.isKeyguardLocked)
         }.getOrDefault(false)
 
-        val icon = getOrCreateIslandIcon(context)
-        val picsBundle = Bundle().apply {
-            // HyperOS 1 TemplateBase reads miui.focus.pic_large; HyperOS 2/3 param_island reads miui.focus.pic_icon
-            putParcelable(PIC_LARGE, icon)
-            putParcelable(PIC_ICON, icon)
-        }
-        builder.addExtras(
-            Bundle().apply {
-                putString(
-                    EXTRA_PARAM,
-                    buildParamJson(snapshot, protocolVersion = proto, redactForLockscreen = isLocked),
-                )
+        val extras = Bundle().apply {
+            putString(
+                EXTRA_PARAM,
+                buildParamJson(
+                    snapshot = snapshot,
+                    protocolVersion = proto,
+                    redactForLockscreen = isLocked,
+                    includePrimaryAction = primaryActionIntent != null,
+                ),
+            )
+            // Only supply compact island icon for HyperOS 2/3/4 smallIslandArea/left pill;
+            // intentionally omit pic_large and top-level picInfo so no right-side "Z" icon appears.
+            if (proto >= 2) {
+                val picsBundle = Bundle().apply {
+                    putParcelable(PIC_ICON, getOrCreateIslandIcon(context))
+                }
                 putBundle(EXTRA_PICS, picsBundle)
-            },
-        )
+                if (primaryActionIntent != null) {
+                    val action = Notification.Action.Builder(
+                        null,
+                        snapshot.primaryActionLabel,
+                        primaryActionIntent,
+                    ).build()
+                    val actionsBundle = Bundle().apply {
+                        putParcelable(ACTION_PRIMARY, action)
+                    }
+                    putBundle(EXTRA_ACTIONS, actionsBundle)
+                }
+            }
+        }
+        builder.addExtras(extras)
         return true
     }
 
@@ -176,7 +204,6 @@ object XiaomiFocusProtocol {
         synchronized(this) {
             cachedIconBitmap?.let { if (!it.isRecycled) return it }
             val density = context.resources.displayMetrics.density
-            // Cap at 128px (<= 64 KiB raw) to keep Notification Binder transactions lightweight
             val px = (48f * density).toInt().coerceIn(72, 128)
             val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
@@ -201,20 +228,6 @@ object XiaomiFocusProtocol {
             }
             canvas.restore()
 
-            val strokeWidth = px / 40f
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0x26FFFFFF
-                style = Paint.Style.STROKE
-                this.strokeWidth = strokeWidth
-            }
-            val insetRect = RectF(
-                strokeWidth / 2f,
-                strokeWidth / 2f,
-                px - strokeWidth / 2f,
-                px - strokeWidth / 2f,
-            )
-            canvas.drawRoundRect(insetRect, radius, radius, strokePaint)
-
             cachedIconBitmap = bitmap
             cachedIcon = Icon.createWithBitmap(bitmap)
             return bitmap
@@ -229,7 +242,7 @@ object XiaomiFocusProtocol {
 
     /**
      * HyperOS 1 (`protocol == 1`) Focus Protocol v1 payload consumed by `MIUISystemUIPlugin`
-     * (`FocusTemplateKt.covert` -> `TemplateBase`).
+     * (`FocusTemplateKt.covert` -> `TemplateBase`). No right-side `pic_large`.
      */
     private fun encodeProtocolV1(
         snapshot: LiveStatusSnapshot,
@@ -238,12 +251,7 @@ object XiaomiFocusProtocol {
         content: String,
     ): String {
         val tickerText = if (title.startsWith(word)) title else "$word · $title"
-        val (lightColor, darkColor) = when (snapshot.state) {
-            AgentLiveState.WAITING_APPROVAL -> "#D97706" to "#FBBF24"
-            AgentLiveState.ERROR -> "#DC2626" to "#F87171"
-            AgentLiveState.COMPLETED -> "#16A34A" to "#4ADE80"
-            else -> "#2563EB" to "#60A5FA"
-        }
+        val (lightColor, darkColor) = stateTitleColors(snapshot.state)
         return JSONObject().apply {
             put("protocol", 1)
             put("scene", SCENE_TEMPLATE_BASE)
@@ -260,50 +268,111 @@ object XiaomiFocusProtocol {
     }
 
     /**
-     * HyperOS 2 / HyperOS 3 (`protocol >= 2`) `param_v2` + `param_island` payload.
+     * HyperOS 2 / 3 / 4 (`protocol >= 2`) Didi-inspired two-zone `param_v2` + `param_island`:
+     * - Top zone (`baseInfo` type=1): bold primary title + muted subtitle + subtle divider, NO right-side icon.
+     * - Bottom zone (`hintInfo` type=1): concise left status hint + right rounded capsule action pill.
      */
     private fun encodeParamV2(
         snapshot: LiveStatusSnapshot,
         word: String,
         title: String,
         content: String,
+        hintText: String,
+        actionTitle: String?,
     ): String {
-        val picInfo = JSONObject().apply {
+        val accentHex = stateAccentHex(snapshot.state)
+        val (lightTitleColor, darkTitleColor) = stateTitleColors(snapshot.state)
+
+        val islandPic = JSONObject().apply {
             put("type", 1)
             put("pic", PIC_ICON)
         }
         val imageTextInfoLeft = JSONObject().apply {
             put("type", 1)
-            put("picInfo", picInfo)
+            put("picInfo", islandPic)
             put("textInfo", JSONObject().put("title", word))
+        }
+        val bigIslandArea = JSONObject().apply {
+            put("imageTextInfoLeft", imageTextInfoLeft)
+            val rightLabel = title.take(8)
+            if (rightLabel.isNotBlank() && rightLabel != word) {
+                put(
+                    "textInfo",
+                    JSONObject().apply {
+                        put("title", rightLabel)
+                        put("narrowFont", true)
+                    },
+                )
+            }
         }
         val paramIsland = JSONObject().apply {
             put("islandProperty", 1)
-            put("bigIslandArea", JSONObject().put("imageTextInfoLeft", imageTextInfoLeft))
+            put("highlightColor", accentHex)
+            put("bigIslandArea", bigIslandArea)
             put("smallIslandArea", JSONObject().put("picInfo", JSONObject().put("type", 1).put("pic", PIC_ICON)))
         }
+
         val baseInfo = JSONObject().apply {
-            put("type", 2)
+            put("type", 1)
             put("title", title)
             put("content", content)
+            put("colorTitle", lightTitleColor)
+            put("colorTitleDark", darkTitleColor)
+            put("colorContent", "#737373")
+            put("colorContentDark", "#A1A1AA")
+            put("showDivider", true)
         }
+
         val hintInfo = JSONObject().apply {
             put("type", 1)
-            put("title", word)
+            put("title", hintText)
+            if (!actionTitle.isNullOrBlank()) {
+                val actionInfo = JSONObject().apply {
+                    put("action", ACTION_PRIMARY)
+                    put("actionTitle", actionTitle)
+                    if (snapshot.state == AgentLiveState.WAITING_APPROVAL) {
+                        put("actionBgColor", "#D97706")
+                        put("actionBgColorDark", "#F59E0B")
+                        put("actionTitleColor", "#FFFFFF")
+                        put("actionTitleColorDark", "#161616")
+                    } else {
+                        put("actionBgColor", "#14000000")
+                        put("actionBgColorDark", "#29FFFFFF")
+                        put("actionTitleColor", "#161616")
+                        put("actionTitleColorDark", "#FFFFFF")
+                    }
+                }
+                put("actionInfo", actionInfo)
+            }
         }
+
         val tickerText = if (title.startsWith(word)) title else "$word · $title"
         val paramV2 = JSONObject().apply {
             put("protocol", 1)
             put("business", "zcode_live_${snapshot.state.wire}")
             put("updatable", true)
             put("enableFloat", snapshot.state.isUrgent)
+            put("showSmallIcon", false)
             put("ticker", tickerText)
             put("aodTitle", word)
-            put("picInfo", JSONObject().put("type", 1).put("pic", PIC_ICON))
             put("param_island", paramIsland)
             put("baseInfo", baseInfo)
             put("hintInfo", hintInfo)
         }
         return JSONObject().put("param_v2", paramV2).toString()
+    }
+
+    private fun stateAccentHex(state: AgentLiveState): String = when (state) {
+        AgentLiveState.WAITING_APPROVAL -> "#D97706"
+        AgentLiveState.ERROR -> "#DC2626"
+        AgentLiveState.COMPLETED -> "#16A34A"
+        else -> "#2563EB"
+    }
+
+    private fun stateTitleColors(state: AgentLiveState): Pair<String, String> = when (state) {
+        AgentLiveState.WAITING_APPROVAL -> "#B45309" to "#FBBF24"
+        AgentLiveState.ERROR -> "#DC2626" to "#F87171"
+        AgentLiveState.COMPLETED -> "#15803D" to "#4ADE80"
+        else -> "#161616" to "#FFFFFF"
     }
 }

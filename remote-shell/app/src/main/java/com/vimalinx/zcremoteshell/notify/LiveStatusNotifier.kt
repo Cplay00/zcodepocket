@@ -105,8 +105,8 @@ class LiveStatusNotifier(
             applyStateOnWorker(
                 state = AgentLiveState.RUNNING,
                 deviceLabel = deviceLabel,
-                taskTitle = "执行中 · 实时焦点通知预览",
-                detailText = "代码分析与构建验证中 · 8秒恢复",
+                taskTitle = "正在执行实时任务",
+                detailText = "",
                 runningCount = 1,
                 pendingCount = 0,
                 allowBackgroundAlert = false,
@@ -171,7 +171,7 @@ class LiveStatusNotifier(
         if (!liveFeaturesEnabled && includeStopKeepAliveAction) {
             return buildMinimalKeepAliveNotification(
                 deviceLabel = snapshot.deviceLabel,
-                subtitle = keepAliveSubtitleSuffix ?: "${snapshot.deviceLabel} · 后台连接保活中",
+                subtitle = keepAliveSubtitleSuffix ?: "已连接",
                 openPending = openPending,
                 panelPending = panelPending,
             )
@@ -204,7 +204,6 @@ class LiveStatusNotifier(
             .setColor(accentColor)
             .setContentTitle(displaySnapshot.sanitizedTitle)
             .setContentText(displaySnapshot.sanitizedDetail)
-            .setSubText(displaySnapshot.islandWord)
             .setOngoing(!displaySnapshot.state.isEnding || includeStopKeepAliveAction)
             .setOnlyAlertOnce(!displaySnapshot.state.isUrgent)
             .setCategory(
@@ -213,9 +212,13 @@ class LiveStatusNotifier(
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(buildPublicVersion(displaySnapshot, accentColor, isActionableLive))
             .setContentIntent(openPending)
-            .setLargeIcon(XiaomiFocusProtocol.getOrCreateIslandIcon(app))
 
         if (isActionableLive) {
+            // On Android 16+ (SDK >= 36), ProgressStyle + chronometer + concise contentText already form
+            // a clean two-line header; setting subText creates an extra redundant middle row on HyperOS 4.
+            if (Build.VERSION.SDK_INT < 36) {
+                builder.setSubText(displaySnapshot.islandWord)
+            }
             builder.addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
         }
 
@@ -233,37 +236,45 @@ class LiveStatusNotifier(
         }
 
         if (isActionableLive) {
-            // On Android 16+ / HyperOS 3.1+ / HyperOS 4 when native Live Updates are already granted,
-            // only attach Xiaomi Focus extras if SystemUI explicitly allows this package so un-whitelisted
-            // extras never interfere with native Super Island promotion.
+            // 1. Xiaomi HyperOS Focus / Super Island (Didi-style baseInfo + divider + hintInfo CTA)
             XiaomiFocusProtocol.applyFocusExtras(
                 context = app,
                 builder = builder,
                 snapshot = displaySnapshot,
+                primaryActionIntent = openPending,
                 forceAttachOnHyperOs = prefs.forceHyperOsFocusExtras && !nativePromotedAllowed,
                 allowBlockingCheck = allowBlockingFocusCheck,
             )
+            // 2. Meizu Flyme live capsule extras (no-op on non-Flyme ROMs)
+            OemLiveAdapter.applyFlymeExtrasIfApplicable(builder, displaySnapshot, accentColor)
         }
 
+        // 3. Universal Android 16+ Live Updates (HyperOS 3.1/4, ColorOS 16 Fluid Cloud, OriginOS 6, One UI 8, Pixel)
         if (Build.VERSION.SDK_INT >= 36) {
             Api36LiveHelper.applyLiveStyle(builder, displaySnapshot, accentColor, includeChip = isActionableLive)
         } else if (displaySnapshot.state.isBusy) {
-            // On real Focus cards, HyperOS SystemUI replaces the view with Focus RemoteViews;
-            // when downgraded on un-whitelisted builds, indeterminate progress + chronometer + subText
-            // gives clear real-time task progress feedback.
             builder.setProgress(0, 0, true)
-        } else {
-            builder.setStyle(Notification.BigTextStyle().bigText(displaySnapshot.sanitizedDetail))
         }
 
-        builder.addAction(
-            Notification.Action.Builder(null, app.getString(R.string.notif_action_return), openPending).build(),
-        )
-        builder.addAction(
-            Notification.Action.Builder(null, app.getString(R.string.shortcut_panel_short), panelPending).build(),
-        )
-        if (includeStopKeepAliveAction) {
-            builder.addAction(buildStopKeepAliveAction())
+        // Keep bottom action bar to 2 clean, balanced pill buttons (no 3-button visual crowding)
+        if (isActionableLive) {
+            builder.addAction(
+                Notification.Action.Builder(null, displaySnapshot.primaryActionLabel, openPending).build(),
+            )
+            builder.addAction(
+                Notification.Action.Builder(null, app.getString(R.string.shortcut_panel_short), panelPending).build(),
+            )
+        } else {
+            builder.addAction(
+                Notification.Action.Builder(null, app.getString(R.string.shortcut_panel_short), panelPending).build(),
+            )
+            if (includeStopKeepAliveAction) {
+                builder.addAction(buildStopKeepAliveAction())
+            } else {
+                builder.addAction(
+                    Notification.Action.Builder(null, app.getString(R.string.notif_action_return), openPending).build(),
+                )
+            }
         }
 
         return builder.build()
@@ -283,6 +294,7 @@ class LiveStatusNotifier(
                     false
                 },
                 notificationsEnabled = nm?.areNotificationsEnabled() == true,
+                romFamily = OemLiveAdapter.detectRomFamily(),
             )
             if (cont.isActive) cont.resume(info)
         }
@@ -489,16 +501,16 @@ class LiveStatusNotifier(
         val publicNotif = NotificationCompat.Builder(app, RemoteShellApp.CHANNEL_REMOTE_EVENTS)
             .setSmallIcon(R.drawable.ic_notif_zcode)
             .setContentTitle(app.getString(R.string.app_name))
-            .setContentText("ZCode 远控有新的任务状态更新")
+            .setContentText("任务状态更新")
             .build()
 
         val notification = NotificationCompat.Builder(app, RemoteShellApp.CHANNEL_REMOTE_EVENTS)
             .setSmallIcon(R.drawable.ic_notif_zcode)
             .setContentTitle(title.ifBlank { app.getString(R.string.app_name) }.take(80))
-            .setContentText(body.ifBlank { "点击返回 ZCode Remote 查看详情" }.take(160))
+            .setContentText(body.ifBlank { "查看详情" }.take(160))
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText(body.ifBlank { "点击返回 ZCode Remote 查看详情" }.take(300)),
+                    .bigText(body.ifBlank { "查看详情" }.take(300)),
             )
             .setContentIntent(openPending)
             .setAutoCancel(true)
@@ -519,12 +531,12 @@ class LiveStatusNotifier(
         val publicNotif = Notification.Builder(app, RemoteShellApp.CHANNEL_LIVE_STATUS)
             .setSmallIcon(R.drawable.ic_notif_zcode)
             .setContentTitle(app.getString(R.string.app_name))
-            .setContentText("ZCode 远控连接保活中")
+            .setContentText("已连接")
             .setOngoing(true)
             .build()
         return Notification.Builder(app, RemoteShellApp.CHANNEL_LIVE_STATUS)
             .setSmallIcon(R.drawable.ic_notif_zcode)
-            .setContentTitle("$deviceLabel · 远控保活中")
+            .setContentTitle(deviceLabel)
             .setContentText(subtitle)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -596,20 +608,21 @@ class LiveStatusNotifier(
             accentColor: Int,
             includeChip: Boolean,
         ) {
-            if (snapshot.state.isBusy) {
+            if (includeChip) {
                 try {
-                    val segment = Notification.ProgressStyle.Segment(1).setColor(accentColor)
-                    val style = Notification.ProgressStyle()
-                        .setProgressSegments(listOf(segment))
-                        .setProgressIndeterminate(true)
+                    val segment = Notification.ProgressStyle.Segment(100).setColor(accentColor)
+                    val style = Notification.ProgressStyle().setProgressSegments(listOf(segment))
+                    when {
+                        snapshot.state.isBusy -> style.setProgressIndeterminate(true)
+                        snapshot.state == AgentLiveState.WAITING_APPROVAL -> style.setProgress(65)
+                        snapshot.state == AgentLiveState.COMPLETED || snapshot.state == AgentLiveState.ERROR ->
+                            style.setProgress(100)
+                        else -> style.setProgress(35)
+                    }
                     builder.setStyle(style)
                 } catch (_: Throwable) {
-                    builder.setProgress(0, 0, true)
+                    if (snapshot.state.isBusy) builder.setProgress(0, 0, true)
                 }
-            } else {
-                builder.setStyle(Notification.BigTextStyle().bigText(snapshot.sanitizedDetail))
-            }
-            if (includeChip) {
                 snapshot.promotedChipText?.let { setShortChip(builder, it) }
             }
         }

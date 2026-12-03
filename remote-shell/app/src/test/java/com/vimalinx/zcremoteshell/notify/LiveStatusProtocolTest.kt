@@ -2,6 +2,7 @@ package com.vimalinx.zcremoteshell.notify
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -10,12 +11,12 @@ import java.nio.charset.StandardCharsets
 
 class LiveStatusProtocolTest {
     @Test
-    fun buildsValidHyperOsParamV2SchemaAndRespectsByteCap() {
+    fun buildsDidiStyleTwoZoneHyperOsParamV2WithoutRightSideIcon() {
         val snap = LiveStatusSnapshot(
             state = AgentLiveState.RUNNING,
             deviceLabel = "Workstation",
             taskTitle = "重构认证模块并运行测试",
-            detailText = "正在执行 ./gradlew testDebugUnitTest",
+            detailText = "Workstation",
             runningCount = 2,
             pendingCount = 0,
             sinceMs = 1_700_000_000_000L,
@@ -23,7 +24,7 @@ class LiveStatusProtocolTest {
         assertEquals("2项运行", snap.islandWord)
         assertNull(snap.promotedChipText) // RUNNING + sinceMs lets chronometer render in chip
 
-        val jsonStr = XiaomiFocusProtocol.buildParamJson(snap, protocolVersion = 2)
+        val jsonStr = XiaomiFocusProtocol.buildParamJson(snap, protocolVersion = 3)
         assertTrue(jsonStr.toByteArray(StandardCharsets.UTF_8).size <= XiaomiFocusProtocol.PARAM_MAX_BYTES)
 
         val root = JSONObject(jsonStr)
@@ -32,7 +33,11 @@ class LiveStatusProtocolTest {
         assertEquals("zcode_live_running", paramV2.getString("business"))
         assertEquals(true, paramV2.getBoolean("updatable"))
         assertEquals(false, paramV2.getBoolean("enableFloat"))
+        assertEquals(false, paramV2.getBoolean("showSmallIcon"))
         assertEquals("2项运行", paramV2.getString("aodTitle"))
+        // Right-side "Z" icon MUST NOT be attached on expanded Focus card
+        assertFalse(paramV2.has("picInfo"))
+
         assertEquals(
             XiaomiFocusProtocol.PIC_ICON,
             paramV2.getJSONObject("param_island")
@@ -40,10 +45,18 @@ class LiveStatusProtocolTest {
                 .getJSONObject("picInfo")
                 .getString("pic"),
         )
-        assertEquals(2, paramV2.getJSONObject("baseInfo").getInt("type"))
-        assertEquals("重构认证模块并运行测试", paramV2.getJSONObject("baseInfo").getString("title"))
-        assertEquals("2项运行", paramV2.getJSONObject("hintInfo").getString("title"))
-        assertEquals(XiaomiFocusProtocol.PIC_ICON, paramV2.getJSONObject("picInfo").getString("pic"))
+        val baseInfo = paramV2.getJSONObject("baseInfo")
+        assertEquals(1, baseInfo.getInt("type"))
+        assertEquals(true, baseInfo.getBoolean("showDivider"))
+        assertEquals("重构认证模块并运行测试", baseInfo.getString("title"))
+        assertEquals("Workstation", baseInfo.getString("content"))
+
+        val hintInfo = paramV2.getJSONObject("hintInfo")
+        assertEquals(1, hintInfo.getInt("type"))
+        assertEquals("2 个任务同步中", hintInfo.getString("title"))
+        val actionInfo = hintInfo.getJSONObject("actionInfo")
+        assertEquals(XiaomiFocusProtocol.ACTION_PRIMARY, actionInfo.getString("action"))
+        assertEquals("查看会话", actionInfo.getString("actionTitle"))
     }
 
     @Test
@@ -52,7 +65,7 @@ class LiveStatusProtocolTest {
             state = AgentLiveState.RUNNING,
             deviceLabel = "Workstation",
             taskTitle = "重构认证模块并运行测试",
-            detailText = "Agent 正在执行任务 · 点击查看",
+            detailText = "Workstation",
             runningCount = 1,
             pendingCount = 0,
             sinceMs = 1_700_000_000_000L,
@@ -64,7 +77,7 @@ class LiveStatusProtocolTest {
         assertEquals(1, root.getInt("protocol"))
         assertEquals(XiaomiFocusProtocol.SCENE_TEMPLATE_BASE, root.getString("scene"))
         assertEquals("重构认证模块并运行测试", root.getString("title"))
-        assertEquals("Agent 正在执行任务 · 点击查看", root.getString("content"))
+        assertEquals("Workstation", root.getString("content"))
         assertEquals("执行中", root.getString("desc1"))
         assertEquals("执行中 · 重构认证模块并运行测试", root.getString("ticker"))
         assertEquals(true, root.getBoolean("updatable"))
@@ -72,22 +85,26 @@ class LiveStatusProtocolTest {
     }
 
     @Test
-    fun waitingApprovalEnablesFloatAndSetsShortChip() {
+    fun waitingApprovalEnablesFloatAndHighlightsActionPill() {
         val snap = LiveStatusSnapshot(
             state = AgentLiveState.WAITING_APPROVAL,
             deviceLabel = "Workstation",
             taskTitle = "命令执行权限确认",
-            detailText = "请求执行 git push",
+            detailText = "Workstation",
             runningCount = 1,
             pendingCount = 1,
             sinceMs = 1_700_000_000_000L,
         )
         assertEquals("待确认", snap.islandWord)
+        assertEquals("去确认", snap.primaryActionLabel)
         assertNotNull(snap.promotedChipText)
 
         val paramV2 = JSONObject(XiaomiFocusProtocol.buildParamJson(snap)).getJSONObject("param_v2")
         assertEquals(true, paramV2.getBoolean("enableFloat"))
         assertEquals("zcode_live_waiting", paramV2.getString("business"))
+        val actionInfo = paramV2.getJSONObject("hintInfo").getJSONObject("actionInfo")
+        assertEquals("去确认", actionInfo.getString("actionTitle"))
+        assertEquals("#D97706", actionInfo.getString("actionBgColor"))
     }
 
     @Test
@@ -111,27 +128,40 @@ class LiveStatusProtocolTest {
         val snap = LiveStatusSnapshot(
             state = AgentLiveState.RUNNING,
             deviceLabel = "Workstation",
-            taskTitle = "执行中 · 实时焦点通知预览",
-            detailText = "代码分析与构建验证中 · 8秒恢复",
+            taskTitle = "执行中 · 测试任务",
+            detailText = "Workstation",
             runningCount = 1,
         )
         val paramV2 = JSONObject(XiaomiFocusProtocol.buildParamJson(snap)).getJSONObject("param_v2")
-        assertEquals("执行中 · 实时焦点通知预览", paramV2.getString("ticker"))
+        assertEquals("执行中 · 测试任务", paramV2.getString("ticker"))
     }
 
     @Test
-    fun rendersConciseSingleLineCapabilitySummaryOnHyperOs4() {
+    fun detectsMajorCustomRomFamiliesAndConciseCapabilitySummary() {
+        assertEquals(OemLiveAdapter.RomFamily.HYPEROS, OemLiveAdapter.detectRomFamily("Xiaomi", "REDMI", "OS4.0"))
+        assertEquals(OemLiveAdapter.RomFamily.COLOROS, OemLiveAdapter.detectRomFamily("OnePlus", "OnePlus", "CPH"))
+        assertEquals(OemLiveAdapter.RomFamily.ORIGINOS, OemLiveAdapter.detectRomFamily("vivo", "iQOO", "PD"))
+        assertEquals(OemLiveAdapter.RomFamily.FLYME, OemLiveAdapter.detectRomFamily("meizu", "meizu", "Flyme 11"))
+        assertEquals(OemLiveAdapter.RomFamily.MAGICOS, OemLiveAdapter.detectRomFamily("HONOR", "HONOR", "MagicOS"))
+        assertEquals(OemLiveAdapter.RomFamily.ONEUI, OemLiveAdapter.detectRomFamily("samsung", "samsung", "UP1A"))
+        assertEquals(OemLiveAdapter.RomFamily.AOSP, OemLiveAdapter.detectRomFamily("Google", "google", "BP2A"))
+
         val info = LiveCapabilityInfo(
             isXiaomiDevice = true,
             hyperOsProtocol = 3,
-            hyperOsCanShowFocus = false,
+            hyperOsCanShowFocus = true,
             android16LiveSupported = true,
             android16LiveAllowed = true,
             notificationsEnabled = true,
+            romFamily = OemLiveAdapter.RomFamily.HYPEROS,
         )
         val summary = info.summaryText(forceHyperOsExtras = true)
         assertEquals(1, summary.lines().size)
-        assertTrue(summary.contains("超级岛"))
-        assertTrue(summary.contains("已授权"))
+        assertEquals("HyperOS 超级岛 · 已授权", summary)
+
+        // Ensure idle default detail contains no verbose filler
+        val idle = LiveStatusSnapshot(AgentLiveState.IDLE, "Workstation", "", "")
+        assertEquals("Workstation", idle.sanitizedTitle)
+        assertEquals("已连接", idle.sanitizedDetail)
     }
 }

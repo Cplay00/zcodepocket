@@ -36,12 +36,7 @@ class KeepAliveService : Service() {
         val isInBackground: Boolean = false,
     ) {
         fun idleSubtitle(): String? = when (mode) {
-            KeepAliveMode.SMART_15M -> if (isInBackground) {
-                "切回即续 · 15分钟闲置休眠"
-            } else {
-                "智能保活中 · 实时焦点已就绪"
-            }
-            KeepAliveMode.LONG_RUNNING -> "长时保活中 · 实时焦点已就绪"
+            KeepAliveMode.SMART_15M, KeepAliveMode.LONG_RUNNING -> "已连接"
             KeepAliveMode.POWER_SAVER -> null
         }
     }

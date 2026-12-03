@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +18,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.animation.DecelerateInterpolator
 import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -39,10 +41,8 @@ import com.vimalinx.zcremoteshell.databinding.ItemDeviceProfileBinding
 import com.vimalinx.zcremoteshell.model.DeviceProfile
 import com.vimalinx.zcremoteshell.security.OfficialLinkParser
 import com.vimalinx.zcremoteshell.webview.RemoteWebViewHolder
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
+import kotlin.math.hypot
 
 class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, ControlPanelBottomSheet.Listener {
     private lateinit var binding: ActivityMainBinding
@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         setupEdgeHandle()
         setupBackNavigation()
 
-        binding.tvShellVersionInfo.text = "v${BuildConfig.VERSION_NAME} · Android System WebView 常驻壳"
+        binding.tvShellVersionInfo.text = "v${BuildConfig.VERSION_NAME}"
 
         handleIncomingIntent(intent)
         syncModeFromRepository()
@@ -213,54 +213,77 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
     private fun setupEdgeHandle() {
         val handle = binding.edgeHandleContainer
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
-        val swipeOpenThreshold = 20f * resources.displayMetrics.density
         var downRawX = 0f
         var downRawY = 0f
-        var startTranslationY = 0f
-        var moved = false
-        var draggedVertically = false
+        var startX = 0f
+        var startY = 0f
+        var dragging = false
 
-        binding.rootContainer.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            if ((bottom - top) != (oldBottom - oldTop)) {
+        binding.controlHandleGuideBubble.setOnClickListener {
+            dismissHandleGuide(markSeen = true)
+        }
+        binding.btnDismissHandleGuide.setOnClickListener {
+            dismissHandleGuide(markSeen = true)
+        }
+
+        binding.rootContainer.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
                 applySavedEdgeHandlePosition()
             }
         }
         handle.post { applySavedEdgeHandlePosition() }
 
         handle.setOnTouchListener { v, event ->
+            val bounds = computeHandleDragBounds()
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
                     downRawX = event.rawX
                     downRawY = event.rawY
-                    startTranslationY = v.translationY
-                    moved = false
-                    draggedVertically = false
+                    startX = v.x
+                    startY = v.y
+                    dragging = false
+                    v.animate().scaleX(1.08f).scaleY(1.08f).alpha(1.0f).setDuration(90L).start()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
-                    if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
-                        moved = true
+                    if (!dragging && hypot(dx, dy) > touchSlop) {
+                        dragging = true
+                        dismissHandleGuide(markSeen = true)
                     }
-                    if (moved && abs(dy) > abs(dx)) {
-                        draggedVertically = true
-                        val parentHeight = binding.rootContainer.height.toFloat().coerceAtLeast(1f)
-                        val maxOffset = parentHeight * 0.38f
-                        v.translationY = (startTranslationY + dy).coerceIn(-maxOffset, maxOffset)
+                    if (dragging) {
+                        v.x = (startX + dx).coerceIn(bounds.left, bounds.right)
+                        v.y = (startY + dy).coerceIn(bounds.top, bounds.bottom)
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    val dx = event.rawX - downRawX
-                    val dy = event.rawY - downRawY
-                    if (!moved || (!draggedVertically && dx < -swipeOpenThreshold && abs(dx) > abs(dy))) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val isTap = !dragging && event.actionMasked == MotionEvent.ACTION_UP
+                    if (isTap) {
+                        dismissHandleGuide(markSeen = true)
+                        v.animate().scaleX(1f).scaleY(1f).alpha(HANDLE_IDLE_ALPHA).setDuration(120L).start()
                         openControlPanel()
-                    } else if (draggedVertically) {
-                        val parentHeight = binding.rootContainer.height.toFloat().coerceAtLeast(1f)
-                        val centerY = v.y + v.height / 2f
-                        app.prefs.edgeHandleYFraction = (centerY / parentHeight).coerceIn(0.12f, 0.85f)
-                        updateEdgeHandleGestureExclusion()
+                    } else {
+                        val centerX = v.x + v.width / 2f
+                        val midX = (bounds.left + bounds.right + v.width) / 2f
+                        val dockRight = centerX >= midX
+                        val snapX = if (dockRight) bounds.right else bounds.left
+                        val snapY = v.y.coerceIn(bounds.top, bounds.bottom)
+                        val spanY = (bounds.bottom - bounds.top).coerceAtLeast(1f)
+                        app.prefs.edgeHandleOnRight = dockRight
+                        app.prefs.edgeHandleYFraction = ((snapY - bounds.top) / spanY).coerceIn(0.10f, 0.88f)
+                        v.animate()
+                            .x(snapX)
+                            .y(snapY)
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .alpha(HANDLE_IDLE_ALPHA)
+                            .setDuration(220L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .withEndAction { updateEdgeHandleGestureExclusion() }
+                            .start()
                     }
                     true
                 }
@@ -269,14 +292,112 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         }
     }
 
+    private data class FloatRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+    private fun computeHandleDragBounds(): FloatRect {
+        val root = binding.rootContainer
+        val handle = binding.edgeHandleContainer
+        val density = resources.displayMetrics.density
+        val edgeInset = 6f * density
+        val topInset = 12f * density
+        val bottomInset = 16f * density
+        val hw = handle.width.takeIf { it > 0 }?.toFloat() ?: (46f * density)
+        val hh = handle.height.takeIf { it > 0 }?.toFloat() ?: (46f * density)
+
+        val minX = root.paddingLeft + edgeInset
+        val maxX = (root.width - root.paddingRight - hw - edgeInset).coerceAtLeast(minX)
+        val minY = root.paddingTop + topInset
+        val maxY = (root.height - root.paddingBottom - hh - bottomInset).coerceAtLeast(minY)
+        return FloatRect(minX, minY, maxX, maxY)
+    }
+
     private fun applySavedEdgeHandlePosition() {
-        val parentHeight = binding.rootContainer.height
-        if (parentHeight <= 0) return
-        val desiredCenter = parentHeight * app.prefs.edgeHandleYFraction
-        val defaultCenter = parentHeight / 2f
-        val maxOffset = parentHeight * 0.38f
-        binding.edgeHandleContainer.translationY = (desiredCenter - defaultCenter).coerceIn(-maxOffset, maxOffset)
+        val root = binding.rootContainer
+        val handle = binding.edgeHandleContainer
+        if (root.width <= 0 || root.height <= 0) return
+        val bounds = computeHandleDragBounds()
+        val targetX = if (app.prefs.edgeHandleOnRight) bounds.right else bounds.left
+        val targetY = (bounds.top + (bounds.bottom - bounds.top) * app.prefs.edgeHandleYFraction)
+            .coerceIn(bounds.top, bounds.bottom)
+        handle.x = targetX
+        handle.y = targetY
+        handle.alpha = if (binding.controlHandleGuideBubble.visibility == View.VISIBLE) 1.0f else HANDLE_IDLE_ALPHA
         updateEdgeHandleGestureExclusion()
+        if (binding.controlHandleGuideBubble.visibility == View.VISIBLE) {
+            positionHandleGuideBubble()
+        }
+    }
+
+    private fun maybeShowHandleGuide() {
+        if (!showingWebMode || !app.prefs.showEdgeHandle || app.prefs.hasSeenHandleGuide || app.webViewHolder.hasActivePopup()) {
+            return
+        }
+        val bubble = binding.controlHandleGuideBubble
+        if (bubble.visibility == View.VISIBLE) return
+        binding.edgeHandleContainer.postDelayed(
+            {
+                if (isFinishing || isDestroyed) return@postDelayed
+                if (!showingWebMode || !app.prefs.showEdgeHandle || app.prefs.hasSeenHandleGuide || app.webViewHolder.hasActivePopup()) {
+                    return@postDelayed
+                }
+                if (binding.edgeHandleContainer.visibility != View.VISIBLE || binding.rootContainer.width <= 0) {
+                    return@postDelayed
+                }
+                applySavedEdgeHandlePosition()
+                binding.edgeHandleContainer.alpha = 1.0f
+                val onRight = app.prefs.edgeHandleOnRight
+                binding.guideArrowRight.visibility = if (onRight) View.VISIBLE else View.GONE
+                binding.guideArrowLeft.visibility = if (onRight) View.GONE else View.VISIBLE
+                bubble.alpha = 0f
+                bubble.scaleX = 0.94f
+                bubble.scaleY = 0.94f
+                bubble.visibility = View.VISIBLE
+                bubble.post {
+                    positionHandleGuideBubble()
+                    bubble.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(220L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                }
+            },
+            450L,
+        )
+    }
+
+    private fun positionHandleGuideBubble() {
+        val root = binding.rootContainer
+        val handle = binding.edgeHandleContainer
+        val bubble = binding.controlHandleGuideBubble
+        if (root.width <= 0 || bubble.width <= 0 || handle.width <= 0) return
+        val density = resources.displayMetrics.density
+        val gap = 6f * density
+        val minX = root.paddingLeft + 8f * density
+        val maxX = (root.width - root.paddingRight - bubble.width - 8f * density).coerceAtLeast(minX)
+        val minY = root.paddingTop + 8f * density
+        val maxY = (root.height - root.paddingBottom - bubble.height - 8f * density).coerceAtLeast(minY)
+
+        val desiredX = if (app.prefs.edgeHandleOnRight) {
+            handle.x - bubble.width - gap
+        } else {
+            handle.x + handle.width + gap
+        }
+        val desiredY = handle.y + (handle.height - bubble.height) / 2f
+        bubble.x = desiredX.coerceIn(minX, maxX)
+        bubble.y = desiredY.coerceIn(minY, maxY)
+    }
+
+    private fun dismissHandleGuide(markSeen: Boolean) {
+        if (markSeen && !app.prefs.hasSeenHandleGuide) {
+            app.prefs.hasSeenHandleGuide = true
+        }
+        val bubble = binding.controlHandleGuideBubble
+        if (bubble.visibility != View.VISIBLE) return
+        bubble.animate().cancel()
+        bubble.visibility = View.GONE
+        binding.edgeHandleContainer.alpha = HANDLE_IDLE_ALPHA
     }
 
     private fun updateEdgeHandleGestureExclusion() {
@@ -285,10 +406,11 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
             return
         }
         val handle = binding.edgeHandleContainer
-        val left = handle.x.toInt().coerceAtLeast(0)
-        val top = handle.y.toInt().coerceAtLeast(0)
-        val right = (handle.x + handle.width).toInt().coerceAtMost(binding.rootContainer.width)
-        val bottom = (handle.y + handle.height).toInt().coerceAtMost(binding.rootContainer.height)
+        val pad = (8f * resources.displayMetrics.density).toInt()
+        val left = (handle.x.toInt() - pad).coerceAtLeast(0)
+        val top = (handle.y.toInt() - pad).coerceAtLeast(0)
+        val right = (handle.x + handle.width + pad).toInt().coerceAtMost(binding.rootContainer.width)
+        val bottom = (handle.y + handle.height + pad).toInt().coerceAtMost(binding.rootContainer.height)
         if (right > left && bottom > top) {
             ViewCompat.setSystemGestureExclusionRects(binding.rootContainer, listOf(Rect(left, top, right, bottom)))
         }
@@ -382,6 +504,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
 
     private fun enterOnboardingMode() {
         showingWebMode = false
+        dismissHandleGuide(markSeen = false)
         app.webViewHolder.closePopupWebView()
         binding.webContentColumn.visibility = View.GONE
         binding.inAppBrowserBar.visibility = View.GONE
@@ -402,12 +525,10 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         binding.savedProfilesSection.visibility = if (profiles.isEmpty()) View.GONE else View.VISIBLE
 
         val inflater = LayoutInflater.from(this)
-        val timeFmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
         for (profile in profiles) {
             val row = ItemDeviceProfileBinding.inflate(inflater, container, false)
             row.tvDeviceLabel.text = profile.label
-            val usedAt = if (profile.lastUsedAt > 0L) timeFmt.format(Date(profile.lastUsedAt)) else "未知"
-            row.tvDeviceSub.text = "${profile.redactedSid()} · 最近使用 $usedAt"
+            row.tvDeviceSub.visibility = View.GONE
             row.root.setOnClickListener {
                 app.profileRepository.activateProfile(profile.id)?.let { enterWebMode(it) }
             }
@@ -457,6 +578,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
             pendingOpenControlPanel = true
             return
         }
+        dismissHandleGuide(markSeen = true)
         if (supportFragmentManager.findFragmentByTag(ControlPanelBottomSheet.TAG) != null) return
         ControlPanelBottomSheet().show(supportFragmentManager, ControlPanelBottomSheet.TAG)
     }
@@ -464,7 +586,15 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
     private fun updateEdgeHandleVisibility() {
         val visible = showingWebMode && app.prefs.showEdgeHandle && !app.webViewHolder.hasActivePopup()
         binding.edgeHandleContainer.visibility = if (visible) View.VISIBLE else View.GONE
-        binding.edgeHandleContainer.post { updateEdgeHandleGestureExclusion() }
+        if (!visible) {
+            dismissHandleGuide(markSeen = false)
+            ViewCompat.setSystemGestureExclusionRects(binding.rootContainer, emptyList())
+        } else {
+            binding.edgeHandleContainer.post {
+                applySavedEdgeHandlePosition()
+                maybeShowHandleGuide()
+            }
+        }
     }
 
     private fun applySystemBarsTheme(surface: String, colorHex: String) {
@@ -479,8 +609,15 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         controller.isAppearanceLightStatusBars = isLight
         controller.isAppearanceLightNavigationBars = isLight
 
-        val pillTint = if (isLight) Color.parseColor("#7A161616") else Color.parseColor("#88FFFFFF")
-        binding.edgeHandleBar.background?.mutate()?.setTint(pillTint)
+        val handleBg = (binding.edgeHandleBar.background?.mutate() as? GradientDrawable)
+        if (handleBg != null) {
+            val fill = if (isLight) Color.parseColor("#E6FFFFFF") else Color.parseColor("#CC26262A")
+            val stroke = if (isLight) Color.parseColor("#24161616") else Color.parseColor("#38FFFFFF")
+            handleBg.setColor(fill)
+            handleBg.setStroke((1f * resources.displayMetrics.density).toInt().coerceAtLeast(1), stroke)
+        }
+        val iconTint = if (isLight) Color.parseColor("#161616") else Color.parseColor("#F4F4F5")
+        binding.edgeHandleIcon.setColorFilter(iconTint)
 
         val barBg = if (isLight) Color.parseColor("#F4F4F6") else Color.parseColor("#1F1F1F")
         val barPrimary = if (isLight) Color.parseColor("#161616") else Color.parseColor("#F4F4F5")
@@ -579,8 +716,10 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         binding.inAppBrowserBar.visibility = if (showBar) View.VISIBLE else View.GONE
         if (showBar) {
             val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+            val displayTitle = title?.takeIf { it.isNotBlank() && it != url } ?: host.ifBlank { "网页" }
+            binding.tvBrowserTitle.text = displayTitle
             binding.tvBrowserHost.text = host
-            binding.tvBrowserTitle.text = title?.takeIf { it.isNotBlank() && it != url } ?: host.ifBlank { "应用内网页" }
+            binding.tvBrowserHost.visibility = if (host.isNotBlank() && host != displayTitle) View.VISIBLE else View.GONE
             binding.btnBrowserBack.alpha = if (canGoBack) 1.0f else 0.72f
         }
     }
@@ -607,8 +746,10 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
 
     override fun onPopupPageStateChanged(url: String?, title: String?, canGoBack: Boolean) {
         val host = url?.let { runCatching { Uri.parse(it).host.orEmpty() }.getOrDefault("") }.orEmpty()
+        val displayTitle = title?.takeIf { it.isNotBlank() && it != url } ?: host.ifBlank { "网页" }
+        binding.tvPopupTitle.text = displayTitle
         binding.tvPopupHost.text = host
-        binding.tvPopupTitle.text = title?.takeIf { it.isNotBlank() && it != url } ?: host.ifBlank { "应用内页面" }
+        binding.tvPopupHost.visibility = if (host.isNotBlank() && host != displayTitle) View.VISIBLE else View.GONE
         binding.btnPopupBack.alpha = if (canGoBack) 1.0f else 0.45f
     }
 
@@ -631,11 +772,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
 
     override fun onUpstreamUpdateReady(cacheKey: String, prefetchedCount: Int) {
         if (!showingWebMode) return
-        binding.updateBannerText.text = if (prefetchedCount > 0) {
-            "发现 ZCode Remote 新版本（已预热 $prefetchedCount 个资源）"
-        } else {
-            getString(R.string.update_banner_text)
-        }
+        binding.updateBannerText.text = getString(R.string.update_banner_text)
         binding.updateBanner.visibility = View.VISIBLE
     }
 
@@ -716,6 +853,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
     }
 
     companion object {
+        private const val HANDLE_IDLE_ALPHA = 0.78f
         const val ACTION_OPEN_CONTROL_PANEL = "com.vimalinx.zcremoteshell.ACTION_OPEN_CONTROL_PANEL"
         const val ACTION_SCAN_QR = "com.vimalinx.zcremoteshell.ACTION_SCAN_QR"
         const val EXTRA_DEBUG_PAIR_URL = "debug_pair_url"

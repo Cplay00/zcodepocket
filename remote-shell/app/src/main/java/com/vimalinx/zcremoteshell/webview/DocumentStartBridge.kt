@@ -247,7 +247,7 @@ object DocumentStartBridge {
                             scheduleLiveEval();
                           } else if (msg.type === 'error') {
                             wsConnState = 'error';
-                            wsErrorHint = '连接鉴权或桌面端状态异常';
+                            wsErrorHint = '连接异常';
                             scheduleLiveEval();
                           } else if (msg.type === 'data' && msg.payload && typeof msg.payload === 'object') {
                             const zt = msg.payload.zcode_type;
@@ -257,7 +257,7 @@ object DocumentStartBridge {
                               scheduleLiveEval();
                             } else if (zt === 'bridge-degraded' || zt === 'workspace-bridge-error') {
                               wsConnState = 'reconnecting';
-                              wsErrorHint = '桥接降级，正在恢复…';
+                              wsErrorHint = '正在重连';
                               scheduleLiveEval();
                             }
                           }
@@ -268,10 +268,10 @@ object DocumentStartBridge {
                         const code = evt && evt.code;
                         if (code === 4009) {
                           wsConnState = 'offline';
-                          wsErrorHint = '会话已被其他设备接管';
+                          wsErrorHint = '已在其他设备接管';
                         } else if (code === 4010 || code === 4012) {
                           wsConnState = 'offline';
-                          wsErrorHint = '桌面端已离线或工作区已关闭';
+                          wsErrorHint = '桌面端离线';
                         } else if (code !== 1000) {
                           wsConnState = 'reconnecting';
                         }
@@ -375,16 +375,16 @@ object DocumentStartBridge {
 
                   if (docTitle.includes('Sign In')) {
                     state = 'sign_in';
-                    detailText = '请完成 ZCode 账号授权登录';
+                    detailText = '等待登录';
                   } else if (reconnectNotice) {
                     state = 'reconnecting';
-                    detailText = '网络波动，正在自动重连桌面端…';
+                    detailText = '正在重连';
                   } else if (busyBoot) {
                     state = 'connecting';
-                    detailText = '正在建立桌面端加密桥接…';
+                    detailText = '正在连接';
                   } else if (!mobilePage && (wsConnState === 'offline' || wsConnState === 'error')) {
                     state = 'offline';
-                    detailText = wsErrorHint || '请检查桌面端状态或重新配对';
+                    detailText = wsErrorHint || '连接已断开';
                   } else if (mobilePage) {
                     const permEl = document.querySelector('[data-permission-option-kind]');
                     const elicitEl = document.querySelector('[data-elicitation-dialog-card="true"]');
@@ -410,20 +410,16 @@ object DocumentStartBridge {
                     if (pendingCount > 0) {
                       state = 'waiting';
                       // Privacy-safe summary (never scrapes raw shell commands or sensitive prompt text)
-                      detailText = elicitEl
-                        ? '等待你的确认或回复 · 点击查看'
-                        : '请求工具执行权限 · 点击处理';
+                      detailText = elicitEl ? '等待回复' : '请求执行权限';
                     } else if (runningCount > 0) {
                       state = 'running';
-                      detailText = runningCount > 1
-                        ? runningCount + ' 个任务正在执行 · 点击查看'
-                        : 'Agent 正在执行任务 · 点击查看';
+                      detailText = '';
                     } else if (runtimeExitBanner || (prevLogicalState === 'running' && activeErrorDot)) {
                       state = 'failed';
-                      detailText = 'Agent 运行出现异常 · 点击查看';
+                      detailText = '';
                     } else if (prevLogicalState === 'running' || prevLogicalState === 'waiting') {
                       state = 'done';
-                      detailText = '任务执行已完成 · 点击查看';
+                      detailText = '';
                       completedHoldUntil = Date.now() + 14000;
                       cancelDoneRevertTimer();
                       doneRevertTimer = setTimeout(() => {
@@ -432,13 +428,13 @@ object DocumentStartBridge {
                       }, 14100);
                     } else if (prevLogicalState === 'done' && Date.now() < completedHoldUntil) {
                       state = 'done';
-                      detailText = '任务执行已完成 · 点击查看';
+                      detailText = '';
                     } else {
                       state = 'idle';
                     }
                   } else if (wsConnState === 'connecting' || wsConnState === 'waiting') {
                     state = 'connecting';
-                    detailText = wsConnState === 'waiting' ? '等待桌面端响应配对…' : '正在建立连接…';
+                    detailText = wsConnState === 'waiting' ? '等待配对' : '正在连接';
                   }
 
                   if (state !== 'done') {

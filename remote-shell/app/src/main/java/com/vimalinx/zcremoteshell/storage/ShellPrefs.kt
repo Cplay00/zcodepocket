@@ -43,8 +43,19 @@ class ShellPrefs(context: Context) {
         set(value) = prefs.edit().putString(KEY_LAST_THEME_COLOR, value).apply()
 
     var edgeHandleYFraction: Float
-        get() = prefs.getFloat(KEY_EDGE_HANDLE_Y, DEFAULT_EDGE_HANDLE_Y).coerceIn(0.12f, 0.85f)
-        set(value) = prefs.edit().putFloat(KEY_EDGE_HANDLE_Y, value.coerceIn(0.12f, 0.85f)).apply()
+        get() = prefs.getFloat(KEY_EDGE_HANDLE_Y, DEFAULT_EDGE_HANDLE_Y).coerceIn(0.10f, 0.88f)
+        set(value) = prefs.edit().putFloat(KEY_EDGE_HANDLE_Y, value.coerceIn(0.10f, 0.88f)).apply()
+
+    /**
+     * Docked side for the draggable floating control button: true = right edge, false = left edge.
+     */
+    var edgeHandleOnRight: Boolean
+        get() = prefs.getBoolean(KEY_EDGE_HANDLE_ON_RIGHT, true)
+        set(value) = prefs.edit().putBoolean(KEY_EDGE_HANDLE_ON_RIGHT, value).apply()
+
+    var hasSeenHandleGuide: Boolean
+        get() = prefs.getBoolean(KEY_SEEN_HANDLE_GUIDE, false)
+        set(value) = prefs.edit().putBoolean(KEY_SEEN_HANDLE_GUIDE, value).apply()
 
     var hasRequestedNotificationPermission: Boolean
         get() = prefs.getBoolean(KEY_ASKED_NOTIF_PERM, false)
@@ -64,6 +75,8 @@ class ShellPrefs(context: Context) {
         // v2 defaults to upper-right 0.24f to sit cleanly above HyperOS GestureStubRight (y >= 37%)
         private const val KEY_EDGE_HANDLE_Y = "edge_handle_y_fraction_v2"
         private const val DEFAULT_EDGE_HANDLE_Y = 0.24f
+        private const val KEY_EDGE_HANDLE_ON_RIGHT = "edge_handle_on_right"
+        private const val KEY_SEEN_HANDLE_GUIDE = "seen_control_handle_guide_v1"
         private const val KEY_ASKED_NOTIF_PERM = "asked_notif_perm"
     }
 }

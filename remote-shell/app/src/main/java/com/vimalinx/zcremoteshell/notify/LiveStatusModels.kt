@@ -64,43 +64,72 @@ data class LiveStatusSnapshot(
         }
 
     /**
+     * Bottom-left concise hint text for two-zone live cards (Didi-inspired split layout).
+     */
+    val bottomHintText: String
+        get() = when (state) {
+            AgentLiveState.SIGN_IN -> "需要账号授权"
+            AgentLiveState.CONNECTING -> "建立连接中"
+            AgentLiveState.RECONNECTING -> "恢复连接中"
+            AgentLiveState.IDLE -> "随时可切回"
+            AgentLiveState.RUNNING -> if (runningCount > 1) "$runningCount 个任务同步中" else "任务进行中"
+            AgentLiveState.WAITING_APPROVAL -> if (pendingCount > 1) "$pendingCount 项等待确认" else "需要你的确认"
+            AgentLiveState.COMPLETED -> "任务已结束"
+            AgentLiveState.ERROR -> "请查看详情"
+            AgentLiveState.DISCONNECTED -> "连接已中断"
+        }
+
+    /**
+     * Concise pill button label for two-zone live cards (right side of bottom row).
+     */
+    val primaryActionLabel: String
+        get() = when (state) {
+            AgentLiveState.SIGN_IN -> "去登录"
+            AgentLiveState.WAITING_APPROVAL -> "去确认"
+            AgentLiveState.COMPLETED -> "查看结果"
+            AgentLiveState.ERROR -> "查看日志"
+            AgentLiveState.DISCONNECTED -> "重连"
+            else -> "查看会话"
+        }
+
+    /**
      * Lock-screen safe text (no sensitive prompts, hostnames, or session IDs exposed when locked).
      */
     val publicLockscreenText: String
         get() = when (state) {
-            AgentLiveState.SIGN_IN -> "需要登录 ZCode 账号"
-            AgentLiveState.CONNECTING -> "正在连接 ZCode 桌面端"
-            AgentLiveState.RECONNECTING -> "正在重连 ZCode 桌面端"
-            AgentLiveState.IDLE -> "ZCode 桌面端已连接"
-            AgentLiveState.RUNNING -> if (runningCount > 1) "$runningCount 个任务正在执行" else "Agent 任务正在执行"
-            AgentLiveState.WAITING_APPROVAL -> "有操作等待确认"
-            AgentLiveState.COMPLETED -> "任务执行已完成"
-            AgentLiveState.ERROR -> "任务执行出现异常"
-            AgentLiveState.DISCONNECTED -> "ZCode 桌面端连接已断开"
+            AgentLiveState.SIGN_IN -> "等待登录"
+            AgentLiveState.CONNECTING -> "正在连接"
+            AgentLiveState.RECONNECTING -> "正在重连"
+            AgentLiveState.IDLE -> "已连接"
+            AgentLiveState.RUNNING -> if (runningCount > 1) "$runningCount 个任务执行中" else "任务执行中"
+            AgentLiveState.WAITING_APPROVAL -> "等待确认"
+            AgentLiveState.COMPLETED -> "任务已完成"
+            AgentLiveState.ERROR -> "任务异常"
+            AgentLiveState.DISCONNECTED -> "连接已断开"
         }
 
     private fun defaultTitle(): String = when (state) {
-        AgentLiveState.SIGN_IN -> "$deviceLabel · 等待登录"
-        AgentLiveState.CONNECTING -> "正在连接 $deviceLabel"
-        AgentLiveState.RECONNECTING -> "正在重连 $deviceLabel"
-        AgentLiveState.IDLE -> "$deviceLabel · 远控已就绪"
-        AgentLiveState.RUNNING -> if (runningCount > 1) "$deviceLabel · $runningCount 个任务运行中" else "$deviceLabel · Agent 执行中"
-        AgentLiveState.WAITING_APPROVAL -> "$deviceLabel · 等待你的确认"
-        AgentLiveState.COMPLETED -> "$deviceLabel · 任务已完成"
-        AgentLiveState.ERROR -> "$deviceLabel · 任务异常"
-        AgentLiveState.DISCONNECTED -> "$deviceLabel · 连接已断开"
+        AgentLiveState.SIGN_IN -> "等待登录"
+        AgentLiveState.CONNECTING -> "正在连接"
+        AgentLiveState.RECONNECTING -> "正在重连"
+        AgentLiveState.IDLE -> deviceLabel
+        AgentLiveState.RUNNING -> if (runningCount > 1) "$runningCount 个任务运行中" else "任务执行中"
+        AgentLiveState.WAITING_APPROVAL -> "等待操作确认"
+        AgentLiveState.COMPLETED -> "任务已完成"
+        AgentLiveState.ERROR -> "任务异常"
+        AgentLiveState.DISCONNECTED -> "连接已断开"
     }
 
     private fun defaultDetail(): String = when (state) {
-        AgentLiveState.SIGN_IN -> "请完成 ZCode 账号授权登录"
-        AgentLiveState.CONNECTING -> "正在建立桌面端加密桥接…"
-        AgentLiveState.RECONNECTING -> "网络波动，正在自动恢复会话…"
-        AgentLiveState.IDLE -> "切回即续 · 本地静态资源加速已生效"
-        AgentLiveState.RUNNING -> "正在处理指令，点击返回实时查看"
-        AgentLiveState.WAITING_APPROVAL -> "Agent 请求权限或用户输入，点击立即处理"
-        AgentLiveState.COMPLETED -> "点击返回查看最终结果"
-        AgentLiveState.ERROR -> "点击返回查看详细错误日志"
-        AgentLiveState.DISCONNECTED -> "点击返回检查桌面端状态或重连"
+        AgentLiveState.SIGN_IN -> "$deviceLabel · 等待登录"
+        AgentLiveState.CONNECTING -> "$deviceLabel · 连接中"
+        AgentLiveState.RECONNECTING -> "$deviceLabel · 重连中"
+        AgentLiveState.IDLE -> "已连接"
+        AgentLiveState.RUNNING -> if (runningCount > 1) "$deviceLabel · ${runningCount}个任务" else "$deviceLabel · 执行中"
+        AgentLiveState.WAITING_APPROVAL -> "$deviceLabel · 待确认"
+        AgentLiveState.COMPLETED -> "$deviceLabel · 已完成"
+        AgentLiveState.ERROR -> "$deviceLabel · 异常"
+        AgentLiveState.DISCONNECTED -> "$deviceLabel · 已断开"
     }
 
     companion object {
@@ -118,43 +147,37 @@ data class LiveCapabilityInfo(
     val android16LiveSupported: Boolean,
     val android16LiveAllowed: Boolean,
     val notificationsEnabled: Boolean,
+    val romFamily: OemLiveAdapter.RomFamily = OemLiveAdapter.RomFamily.AOSP,
 ) {
+    /**
+     * Ultra-concise single status label for the Control Panel (zero paragraph clutter).
+     */
+    fun shortStatusBadge(): String {
+        if (!notificationsEnabled) return "通知未开启"
+        return when {
+            android16LiveSupported && android16LiveAllowed -> "${romFamily.displayLabel}已就绪"
+            isXiaomiDevice && hyperOsCanShowFocus -> "焦点通知已就绪"
+            android16LiveSupported -> "未授权实时通知"
+            romFamily == OemLiveAdapter.RomFamily.FLYME -> "实况胶囊模式"
+            else -> "标准实时通知"
+        }
+    }
+
     fun summaryText(forceHyperOsExtras: Boolean): String {
-        val parts = mutableListOf<String>()
+        if (!notificationsEnabled) return "系统通知权限未开启"
+        if (android16LiveSupported && android16LiveAllowed) {
+            return "${romFamily.displayLabel} · 已授权"
+        }
         if (android16LiveSupported) {
-            val label = if (isXiaomiDevice && hyperOsProtocol >= 3) {
-                "HyperOS 超级岛 / 实时更新"
-            } else {
-                "Android 16+ 实时活动"
-            }
-            parts.add(
-                if (android16LiveAllowed) {
-                    "$label：已授权（活跃任务自动上岛）"
-                } else {
-                    "$label：未授权（点击下方按钮开启）"
-                },
-            )
+            return "${romFamily.displayLabel} · 未授权"
         }
         if (isXiaomiDevice && hyperOsProtocol >= 1) {
-            val focusState = when {
-                android16LiveSupported && android16LiveAllowed && !hyperOsCanShowFocus ->
-                    null // Native promoted Live Updates already active; avoid redundant extra line
-                hyperOsProtocol == 1 -> if (hyperOsCanShowFocus || forceHyperOsExtras) {
-                    "HyperOS 焦点 (v1)：已下发 v1 模板（未在白名单时以实时进度+计时呈现）"
-                } else {
-                    "HyperOS 焦点 (v1)：未开启焦点参数，已使用实时进度+计时通知"
-                }
-                hyperOsCanShowFocus -> "HyperOS 焦点 (v$hyperOsProtocol)：系统已放行（param_v2 超级岛）"
-                forceHyperOsExtras -> "HyperOS 焦点 (v$hyperOsProtocol)：已下发 param_v2 模板"
-                else -> "HyperOS 焦点 (v$hyperOsProtocol)：未在白名单，使用原生实时进度通知"
+            return when {
+                hyperOsCanShowFocus -> "HyperOS 焦点 · 已放行"
+                forceHyperOsExtras -> "HyperOS 焦点 (v$hyperOsProtocol)"
+                else -> "标准实时通知"
             }
-            focusState?.let { parts.add(it) }
-        } else if (!android16LiveSupported) {
-            parts.add("实时通知模式：原生实时进度与计时通知")
         }
-        if (!notificationsEnabled) {
-            parts.add("注意：系统通知权限未开启")
-        }
-        return parts.joinToString("\n")
+        return romFamily.displayLabel
     }
 }
