@@ -27,6 +27,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -67,6 +69,7 @@ class QrScannerActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ActivityQrScannerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        applyDarkSystemBars()
 
         torchEnabled = savedInstanceState?.getBoolean(KEY_TORCH_ENABLED, false) == true
         cameraExecutor = Executors.newSingleThreadExecutor()
@@ -118,11 +121,35 @@ class QrScannerActivity : AppCompatActivity() {
             }
         }
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            startCamera()
-        } else {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (camera == null &&
+            !isFinishing &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        ) {
+            startCamera()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyDarkSystemBars()
+    }
+
+    override fun onStop() {
+        releaseCamera()
+        super.onStop()
+    }
+
+    override fun finish() {
+        // Release CameraX before the window/SurfaceView tears down to avoid BufferQueue abandonment logs
+        releaseCamera()
+        super.finish()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -130,17 +157,34 @@ class QrScannerActivity : AppCompatActivity() {
         outState.putBoolean(KEY_TORCH_ENABLED, torchEnabled)
     }
 
-    override fun onDestroy() {
+    private fun applyDarkSystemBars() {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+    }
+
+    private fun releaseCamera() {
         runCatching { imageAnalysis?.clearAnalyzer() }
         runCatching { cameraProvider?.unbindAll() }
-        cameraExecutor.shutdown()
+        imageAnalysis = null
+        camera = null
+    }
+
+    override fun onDestroy() {
+        releaseCamera()
+        cameraProvider = null
+        cameraExecutor.shutdownNow()
         super.onDestroy()
     }
 
     private fun startCamera() {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
-            if (isFinishing || isDestroyed || cameraExecutor.isShutdown) return@addListener
+            if (isFinishing || isDestroyed || cameraExecutor.isShutdown ||
+                !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            ) {
+                return@addListener
+            }
 
             val provider = try {
                 providerFuture.get()

@@ -24,6 +24,7 @@ object OfficialLinkParser {
 
     // Exact allowlisted hosts for official ZCode/BigModel OAuth sign-in redirects (no wildcards)
     private val OAUTH_EXACT_HOSTS = setOf(
+        "zchat.z.ai",
         "chat.z.ai",
         "auth.z.ai",
         "accounts.z.ai",
@@ -120,7 +121,11 @@ object OfficialLinkParser {
                 path.startsWith("/login")
         }
 
-        return host in OAUTH_EXACT_HOSTS
+        return isAllowedOAuthHost(host)
+    }
+
+    fun isAllowedOAuthHost(host: String): Boolean {
+        return host.trim().lowercase(Locale.ROOT).trimEnd('.') in OAUTH_EXACT_HOSTS
     }
 
     private fun containsDotTraversal(rawPath: String): Boolean {

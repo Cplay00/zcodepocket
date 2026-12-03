@@ -380,7 +380,14 @@ class RemoteWebViewHolder(
                 view.clearHistory()
             }
             runCatching { CookieManager.getInstance().flush() }
-            pushRuntimeSettings()
+            val loadedHost = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
+            if (OfficialLinkParser.OFFICIAL_HOST.equals(loadedHost, ignoreCase = true)) {
+                pushRuntimeSettings()
+            } else if (!loadedHost.isNullOrBlank()) {
+                // OAuth pages (zchat.z.ai / chat.z.ai / bigmodel.cn) don't load DocumentStartBridge;
+                // dynamically match status bar to the OAuth page's real surface brightness.
+                syncNonOfficialPageSurface(view)
+            }
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -655,6 +662,34 @@ class RemoteWebViewHolder(
                     }
                     app.startActivity(fallback)
                 }
+            }
+        }
+    }
+
+    private fun syncNonOfficialPageSurface(view: WebView) {
+        val probeJs = """
+            (() => {
+              try {
+                const bg = getComputedStyle(document.body || document.documentElement).backgroundColor || '';
+                const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+                if (!m) return 'light|#f5f5f7';
+                const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+                const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                const hex = '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+                return (luma >= 140 ? 'light' : 'dark') + '|' + hex;
+              } catch (_) {
+                return 'light|#f5f5f7';
+              }
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(probeJs) { raw ->
+            val cleaned = raw?.trim()?.trim('"').orEmpty()
+            val parts = cleaned.split('|')
+            val surface = if (parts.getOrNull(0) == "dark") "dark" else "light"
+            val fallback = if (surface == "light") "#f5f5f7" else "#161616"
+            val color = parts.getOrNull(1)?.takeIf { it.matches(Regex("^#[0-9a-fA-F]{6}$")) } ?: fallback
+            mainHandler.post {
+                hostCallbacks?.onThemeChanged(surface, color)
             }
         }
     }

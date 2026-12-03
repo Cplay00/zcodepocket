@@ -80,8 +80,8 @@
     <!-- Subtle draggable right-edge handle to open native control drawer -->
     <FrameLayout
         android:id="@+id/edgeHandleContainer"
-        android:layout_width="24dp"
-        android:layout_height="64dp"
+        android:layout_width="36dp"
+        android:layout_height="68dp"
         android:layout_gravity="end|center_vertical"
         android:clickable="true"
         android:contentDescription="@string/panel_title"
@@ -90,8 +90,8 @@
 
         <View
             android:id="@+id/edgeHandleBar"
-            android:layout_width="4dp"
-            android:layout_height="38dp"
+            android:layout_width="4.5dp"
+            android:layout_height="42dp"
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="3dp"
             android:background="@drawable/bg_edge_pill" />

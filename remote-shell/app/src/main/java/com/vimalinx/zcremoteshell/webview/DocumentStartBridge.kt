@@ -325,10 +325,22 @@ object DocumentStartBridge {
                 return s.length > maxLen ? s.slice(0, maxLen) : s;
               };
 
+              const extractTitleFromRow = (row) => {
+                if (!row) return '';
+                const marquee = row.querySelector('.task-title-marquee-track > span, .task-title-marquee-track, p');
+                return cleanText(marquee || row, 48);
+              };
+
               const extractActiveTaskTitle = () => {
+                const runningSpin = document.querySelector('[data-task-item-key] .animate-spin, [data-testid^="task-item-"] .animate-spin');
+                if (runningSpin) {
+                  const row = runningSpin.closest('[data-task-item-key], [data-testid^="task-item-"]');
+                  const t = extractTitleFromRow(row);
+                  if (t) return t;
+                }
                 const activeItem = document.querySelector('[data-mobile-active-task="true"]');
                 if (activeItem) {
-                  const t = cleanText(activeItem, 48);
+                  const t = extractTitleFromRow(activeItem);
                   if (t) return t;
                 }
                 const h = document.querySelector('[data-mobile-page="chat"] header h1, [data-mobile-page="chat"] header [role="heading"]');
@@ -385,9 +397,11 @@ object DocumentStartBridge {
                     const liveTail = document.querySelector('[data-v4-running-live-tail="true"]');
                     const stopBtn = document.querySelector('button[data-testid="v4-stop"]');
                     const isChatRunning = Boolean(chatLoading || liveTail || stopBtn);
+                    const runningTaskSpins = document.querySelectorAll('[data-task-item-key] .animate-spin, [data-testid^="task-item-"] .animate-spin').length;
+                    const explicitRunning = document.querySelectorAll('[data-work-status="running"], [data-testid="background-bash-running"]').length;
                     const bgRunningCount = (mobilePage === 'chat' && isChatRunning)
                       ? 1
-                      : document.querySelectorAll('[data-work-status="running"], [data-testid="background-bash-running"], [data-testid="task-item"] .animate-spin').length;
+                      : Math.max(runningTaskSpins, explicitRunning);
                     runningCount = Math.max(isChatRunning ? 1 : 0, bgRunningCount);
 
                     const runtimeExitBanner = document.querySelector('[data-testid="agent-runtime-exit-banner"]');
@@ -397,19 +411,19 @@ object DocumentStartBridge {
                       state = 'waiting';
                       // Privacy-safe summary (never scrapes raw shell commands or sensitive prompt text)
                       detailText = elicitEl
-                        ? 'Agent 正在等待你的回复或方案确认，点击查看'
-                        : 'Agent 请求工具或命令执行权限，点击处理';
+                        ? '等待你的确认或回复 · 点击查看'
+                        : '请求工具执行权限 · 点击处理';
                     } else if (runningCount > 0) {
                       state = 'running';
                       detailText = runningCount > 1
-                        ? '当前有 ' + runningCount + ' 个任务正在执行，点击实时查看'
-                        : 'Agent 正在执行任务，点击实时查看';
+                        ? runningCount + ' 个任务正在执行 · 点击查看'
+                        : 'Agent 正在执行任务 · 点击查看';
                     } else if (runtimeExitBanner || (prevLogicalState === 'running' && activeErrorDot)) {
                       state = 'failed';
-                      detailText = 'Agent 运行出现异常，点击查看详情';
+                      detailText = 'Agent 运行出现异常 · 点击查看';
                     } else if (prevLogicalState === 'running' || prevLogicalState === 'waiting') {
                       state = 'done';
-                      detailText = '任务执行已完成，点击查看结果';
+                      detailText = '任务执行已完成 · 点击查看';
                       completedHoldUntil = Date.now() + 14000;
                       cancelDoneRevertTimer();
                       doneRevertTimer = setTimeout(() => {
@@ -418,7 +432,7 @@ object DocumentStartBridge {
                       }, 14100);
                     } else if (prevLogicalState === 'done' && Date.now() < completedHoldUntil) {
                       state = 'done';
-                      detailText = '任务执行已完成，点击查看结果';
+                      detailText = '任务执行已完成 · 点击查看';
                     } else {
                       state = 'idle';
                     }
@@ -519,6 +533,7 @@ object DocumentStartBridge {
                       attributes: true,
                       attributeFilter: [
                         'data-mobile-page',
+                        'data-mobile-active-task',
                         'data-zcode-chat-loading-animate',
                         'data-v4-running-live-tail',
                         'data-permission-option-kind',

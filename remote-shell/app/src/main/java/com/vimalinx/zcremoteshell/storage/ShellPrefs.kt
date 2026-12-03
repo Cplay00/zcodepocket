@@ -43,7 +43,7 @@ class ShellPrefs(context: Context) {
         set(value) = prefs.edit().putString(KEY_LAST_THEME_COLOR, value).apply()
 
     var edgeHandleYFraction: Float
-        get() = prefs.getFloat(KEY_EDGE_HANDLE_Y, 0.42f).coerceIn(0.12f, 0.85f)
+        get() = prefs.getFloat(KEY_EDGE_HANDLE_Y, DEFAULT_EDGE_HANDLE_Y).coerceIn(0.12f, 0.85f)
         set(value) = prefs.edit().putFloat(KEY_EDGE_HANDLE_Y, value.coerceIn(0.12f, 0.85f)).apply()
 
     var hasRequestedNotificationPermission: Boolean
@@ -61,7 +61,9 @@ class ShellPrefs(context: Context) {
         private const val KEY_SHOW_EDGE_HANDLE = "show_edge_handle"
         private const val KEY_LAST_THEME_SURFACE = "last_theme_surface"
         private const val KEY_LAST_THEME_COLOR = "last_theme_color"
-        private const val KEY_EDGE_HANDLE_Y = "edge_handle_y_fraction"
+        // v2 defaults to upper-right 0.24f to sit cleanly above HyperOS GestureStubRight (y >= 37%)
+        private const val KEY_EDGE_HANDLE_Y = "edge_handle_y_fraction_v2"
+        private const val DEFAULT_EDGE_HANDLE_Y = 0.24f
         private const val KEY_ASKED_NOTIF_PERM = "asked_notif_perm"
     }
 }

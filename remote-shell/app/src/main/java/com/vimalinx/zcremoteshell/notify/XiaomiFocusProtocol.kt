@@ -220,19 +220,26 @@ object XiaomiFocusProtocol {
             put("smallIslandArea", JSONObject().put("picInfo", JSONObject().put("type", 1).put("pic", PIC_ICON)))
         }
         val baseInfo = JSONObject().apply {
-            put("type", 2)
+            put("type", 1)
             put("title", title)
             put("content", content)
         }
+        val hintInfo = JSONObject().apply {
+            put("type", 1)
+            put("title", word)
+        }
+        val tickerText = if (title.startsWith(word)) title else "$word · $title"
         val paramV2 = JSONObject().apply {
             put("protocol", 1)
             put("business", "zcode_live_${snapshot.state.wire}")
             put("updatable", true)
             put("enableFloat", snapshot.state.isUrgent)
-            put("ticker", "$word · $title")
+            put("ticker", tickerText)
             put("aodTitle", word)
+            put("picInfo", JSONObject().put("type", 1).put("pic", PIC_ICON))
             put("param_island", paramIsland)
             put("baseInfo", baseInfo)
+            put("hintInfo", hintInfo)
         }
         return JSONObject().put("param_v2", paramV2).toString()
     }

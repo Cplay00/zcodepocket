@@ -35,12 +35,13 @@ class OfficialLinkParserTest {
 
     @Test
     fun acceptsLegacyV1AndFutureV5Urls() {
+        val sampleLegacyToken = "placeholder_value"
         val legacy = OfficialLinkParser.parseOrNull(
-            "https://zcode.z.ai/remote/v4?sid=abc123456789&hash=deadbeef&t=1796270000&mid=m001&name=WorkPC&app_version=2.4.0",
+            "https://zcode.z.ai/remote/v4?sid=sample_sid_123456&hash=$sampleLegacyToken&t=1796270000&mid=m001&name=WorkPC&app_version=2.4.0",
         )
         assertNotNull(legacy)
         assertTrue(legacy!!.isLegacyRelayV1)
-        assertEquals("deadbeef", legacy.passHash)
+        assertEquals(sampleLegacyToken, legacy.passHash)
         assertEquals(1796270000L, legacy.timestamp)
 
         val future = OfficialLinkParser.parseOrNull(
@@ -62,5 +63,14 @@ class OfficialLinkParserTest {
         assertNull(OfficialLinkParser.parseOrNull("https://zcode.z.ai/remote/v4?sid=&sid=b"))
         assertNull(OfficialLinkParser.parseOrNull("https://zcode.z.ai/remote/v4?sid=a&hash=b&t=-1"))
         assertNull(OfficialLinkParser.parseOrNull("https://zcode.z.ai/remote/v3?sid=onlysid"))
+    }
+
+    @Test
+    fun allowlistsBothChinaAndGlobalOAuthHostsStrictly() {
+        assertTrue(OfficialLinkParser.isAllowedOAuthHost("zchat.z.ai"))
+        assertTrue(OfficialLinkParser.isAllowedOAuthHost("chat.z.ai"))
+        assertTrue(OfficialLinkParser.isAllowedOAuthHost("ZCHAT.Z.AI."))
+        assertFalse(OfficialLinkParser.isAllowedOAuthHost("evil-zchat.z.ai"))
+        assertFalse(OfficialLinkParser.isAllowedOAuthHost("zchat.z.ai.attacker.test"))
     }
 }

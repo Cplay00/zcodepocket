@@ -37,11 +37,11 @@ class KeepAliveService : Service() {
     ) {
         fun idleSubtitle(): String? = when (mode) {
             KeepAliveMode.SMART_15M -> if (isInBackground) {
-                "$deviceLabel · 切回即续，15 分钟闲置后自动休眠"
+                "切回即续 · 15分钟闲置休眠"
             } else {
-                "$deviceLabel · 智能保活与实时焦点通知已就绪"
+                "智能保活中 · 实时焦点已就绪"
             }
-            KeepAliveMode.LONG_RUNNING -> "$deviceLabel · 长时挂机保活中"
+            KeepAliveMode.LONG_RUNNING -> "长时保活中 · 实时焦点已就绪"
             KeepAliveMode.POWER_SAVER -> null
         }
     }

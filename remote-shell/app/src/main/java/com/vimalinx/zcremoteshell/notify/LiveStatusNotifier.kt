@@ -105,8 +105,8 @@ class LiveStatusNotifier(
             applyStateOnWorker(
                 state = AgentLiveState.RUNNING,
                 deviceLabel = deviceLabel,
-                taskTitle = "实时焦点通知预览 · Agent 执行中",
-                detailText = "正在运行代码分析与构建验证（状态栏/通知栏可查看实时计时）",
+                taskTitle = "执行中 · 实时焦点通知预览",
+                detailText = "代码分析与构建验证中 · 8秒恢复",
                 runningCount = 1,
                 pendingCount = 0,
                 allowBackgroundAlert = false,
@@ -223,9 +223,19 @@ class LiveStatusNotifier(
             builder.setShowWhen(false)
         }
 
+        val focusAttached = XiaomiFocusProtocol.applyFocusExtras(
+            context = app,
+            builder = builder,
+            snapshot = displaySnapshot,
+            forceAttachOnHyperOs = prefs.forceHyperOsFocusExtras,
+            allowBlockingCheck = allowBlockingFocusCheck,
+        )
+
         if (Build.VERSION.SDK_INT >= 36) {
             Api36LiveHelper.applyLiveStyle(builder, displaySnapshot, accentColor)
-        } else if (displaySnapshot.state.isBusy) {
+        } else if (displaySnapshot.state.isBusy && !focusAttached) {
+            // On HyperOS 1 Focus cards, attaching setProgress collapses the 2-line baseInfo layout;
+            // keep indeterminate progress for non-Focus Android 8-15 fallback notifications.
             builder.setProgress(0, 0, true)
         } else {
             builder.setStyle(Notification.BigTextStyle().bigText(displaySnapshot.sanitizedDetail))
@@ -240,14 +250,6 @@ class LiveStatusNotifier(
         if (includeStopKeepAliveAction) {
             builder.addAction(buildStopKeepAliveAction())
         }
-
-        XiaomiFocusProtocol.applyFocusExtras(
-            context = app,
-            builder = builder,
-            snapshot = displaySnapshot,
-            forceAttachOnHyperOs = prefs.forceHyperOsFocusExtras,
-            allowBlockingCheck = allowBlockingFocusCheck,
-        )
 
         return builder.build()
     }

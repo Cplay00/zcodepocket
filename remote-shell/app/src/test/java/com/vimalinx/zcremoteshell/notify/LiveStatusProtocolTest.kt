@@ -40,7 +40,10 @@ class LiveStatusProtocolTest {
                 .getJSONObject("picInfo")
                 .getString("pic"),
         )
+        assertEquals(1, paramV2.getJSONObject("baseInfo").getInt("type"))
         assertEquals("重构认证模块并运行测试", paramV2.getJSONObject("baseInfo").getString("title"))
+        assertEquals("2项运行", paramV2.getJSONObject("hintInfo").getString("title"))
+        assertEquals(XiaomiFocusProtocol.PIC_ICON, paramV2.getJSONObject("picInfo").getString("pic"))
     }
 
     @Test
@@ -74,5 +77,18 @@ class LiveStatusProtocolTest {
         )
         val jsonStr = XiaomiFocusProtocol.buildParamJson(snap)
         assertTrue(jsonStr.toByteArray(StandardCharsets.UTF_8).size <= XiaomiFocusProtocol.PARAM_MAX_BYTES)
+    }
+
+    @Test
+    fun avoidsDuplicateIslandWordPrefixInTicker() {
+        val snap = LiveStatusSnapshot(
+            state = AgentLiveState.RUNNING,
+            deviceLabel = "Workstation",
+            taskTitle = "执行中 · 实时焦点通知预览",
+            detailText = "代码分析与构建验证中 · 8秒恢复",
+            runningCount = 1,
+        )
+        val paramV2 = JSONObject(XiaomiFocusProtocol.buildParamJson(snap)).getJSONObject("param_v2")
+        assertEquals("执行中 · 实时焦点通知预览", paramV2.getString("ticker"))
     }
 }

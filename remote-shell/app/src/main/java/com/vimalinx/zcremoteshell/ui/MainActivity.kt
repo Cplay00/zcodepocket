@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -175,11 +176,12 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
     private fun setupEdgeHandle() {
         val handle = binding.edgeHandleContainer
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
-        val swipeOpenThreshold = 28f * resources.displayMetrics.density
+        val swipeOpenThreshold = 20f * resources.displayMetrics.density
         var downRawX = 0f
         var downRawY = 0f
         var startTranslationY = 0f
         var moved = false
+        var draggedVertically = false
 
         binding.rootContainer.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if ((bottom - top) != (oldBottom - oldTop)) {
@@ -195,6 +197,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
                     downRawY = event.rawY
                     startTranslationY = v.translationY
                     moved = false
+                    draggedVertically = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -203,9 +206,10 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
                     if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         moved = true
                     }
-                    if (abs(dy) > abs(dx)) {
+                    if (moved && abs(dy) > abs(dx)) {
+                        draggedVertically = true
                         val parentHeight = binding.rootContainer.height.toFloat().coerceAtLeast(1f)
-                        val maxOffset = parentHeight * 0.36f
+                        val maxOffset = parentHeight * 0.38f
                         v.translationY = (startTranslationY + dy).coerceIn(-maxOffset, maxOffset)
                     }
                     true
@@ -213,12 +217,13 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
                 MotionEvent.ACTION_UP -> {
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
-                    if (!moved || (dx < -swipeOpenThreshold && abs(dx) > abs(dy))) {
+                    if (!moved || (!draggedVertically && dx < -swipeOpenThreshold && abs(dx) > abs(dy))) {
                         openControlPanel()
-                    } else {
+                    } else if (draggedVertically) {
                         val parentHeight = binding.rootContainer.height.toFloat().coerceAtLeast(1f)
                         val centerY = v.y + v.height / 2f
                         app.prefs.edgeHandleYFraction = (centerY / parentHeight).coerceIn(0.12f, 0.85f)
+                        updateEdgeHandleGestureExclusion()
                     }
                     true
                 }
@@ -232,8 +237,24 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         if (parentHeight <= 0) return
         val desiredCenter = parentHeight * app.prefs.edgeHandleYFraction
         val defaultCenter = parentHeight / 2f
-        val maxOffset = parentHeight * 0.36f
+        val maxOffset = parentHeight * 0.38f
         binding.edgeHandleContainer.translationY = (desiredCenter - defaultCenter).coerceIn(-maxOffset, maxOffset)
+        updateEdgeHandleGestureExclusion()
+    }
+
+    private fun updateEdgeHandleGestureExclusion() {
+        if (binding.edgeHandleContainer.visibility != View.VISIBLE || binding.edgeHandleContainer.width <= 0) {
+            ViewCompat.setSystemGestureExclusionRects(binding.rootContainer, emptyList())
+            return
+        }
+        val handle = binding.edgeHandleContainer
+        val left = handle.x.toInt().coerceAtLeast(0)
+        val top = handle.y.toInt().coerceAtLeast(0)
+        val right = (handle.x + handle.width).toInt().coerceAtMost(binding.rootContainer.width)
+        val bottom = (handle.y + handle.height).toInt().coerceAtMost(binding.rootContainer.height)
+        if (right > left && bottom > top) {
+            ViewCompat.setSystemGestureExclusionRects(binding.rootContainer, listOf(Rect(left, top, right, bottom)))
+        }
     }
 
     private fun setupBackNavigation() {
@@ -395,6 +416,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
     private fun updateEdgeHandleVisibility() {
         binding.edgeHandleContainer.visibility =
             if (showingWebMode && app.prefs.showEdgeHandle) View.VISIBLE else View.GONE
+        binding.edgeHandleContainer.post { updateEdgeHandleGestureExclusion() }
     }
 
     private fun applySystemBarsTheme(surface: String, colorHex: String) {
@@ -409,7 +431,7 @@ class MainActivity : AppCompatActivity(), RemoteWebViewHolder.HostCallbacks, Con
         controller.isAppearanceLightStatusBars = isLight
         controller.isAppearanceLightNavigationBars = isLight
 
-        val pillTint = if (isLight) Color.parseColor("#59161616") else Color.parseColor("#66FFFFFF")
+        val pillTint = if (isLight) Color.parseColor("#7A161616") else Color.parseColor("#88FFFFFF")
         binding.edgeHandleBar.background?.mutate()?.setTint(pillTint)
     }
 
