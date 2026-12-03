@@ -194,6 +194,11 @@ class LiveStatusNotifier(
 
         val displaySnapshot = snapshot.copy(detailText = effectiveDetail)
 
+        val isActionableLive = displaySnapshot.state != AgentLiveState.IDLE &&
+            displaySnapshot.state != AgentLiveState.DISCONNECTED
+        val nativePromotedAllowed = Build.VERSION.SDK_INT >= 36 &&
+            notificationManager()?.let { Api36LiveHelper.canPostPromoted(it) } == true
+
         val builder = Notification.Builder(app, RemoteShellApp.CHANNEL_LIVE_STATUS)
             .setSmallIcon(R.drawable.ic_notif_zcode)
             .setColor(accentColor)
@@ -206,10 +211,13 @@ class LiveStatusNotifier(
                 if (displaySnapshot.state.isBusy) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS,
             )
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(buildPublicVersion(displaySnapshot, accentColor))
+            .setPublicVersion(buildPublicVersion(displaySnapshot, accentColor, isActionableLive))
             .setContentIntent(openPending)
             .setLargeIcon(XiaomiFocusProtocol.getOrCreateIslandIcon(app))
-            .addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+
+        if (isActionableLive) {
+            builder.addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+        }
 
         if (!includeStopKeepAliveAction) {
             builder.setTimeoutAfter(
@@ -224,16 +232,21 @@ class LiveStatusNotifier(
             builder.setShowWhen(false)
         }
 
-        XiaomiFocusProtocol.applyFocusExtras(
-            context = app,
-            builder = builder,
-            snapshot = displaySnapshot,
-            forceAttachOnHyperOs = prefs.forceHyperOsFocusExtras,
-            allowBlockingCheck = allowBlockingFocusCheck,
-        )
+        if (isActionableLive) {
+            // On Android 16+ / HyperOS 3.1+ / HyperOS 4 when native Live Updates are already granted,
+            // only attach Xiaomi Focus extras if SystemUI explicitly allows this package so un-whitelisted
+            // extras never interfere with native Super Island promotion.
+            XiaomiFocusProtocol.applyFocusExtras(
+                context = app,
+                builder = builder,
+                snapshot = displaySnapshot,
+                forceAttachOnHyperOs = prefs.forceHyperOsFocusExtras && !nativePromotedAllowed,
+                allowBlockingCheck = allowBlockingFocusCheck,
+            )
+        }
 
         if (Build.VERSION.SDK_INT >= 36) {
-            Api36LiveHelper.applyLiveStyle(builder, displaySnapshot, accentColor)
+            Api36LiveHelper.applyLiveStyle(builder, displaySnapshot, accentColor, includeChip = isActionableLive)
         } else if (displaySnapshot.state.isBusy) {
             // On real Focus cards, HyperOS SystemUI replaces the view with Focus RemoteViews;
             // when downgraded on un-whitelisted builds, indeterminate progress + chronometer + subText
@@ -542,14 +555,18 @@ class LiveStatusNotifier(
         return Notification.Action.Builder(null, app.getString(R.string.notif_action_stop), stopPending).build()
     }
 
-    private fun buildPublicVersion(snapshot: LiveStatusSnapshot, accentColor: Int): Notification {
+    private fun buildPublicVersion(
+        snapshot: LiveStatusSnapshot,
+        accentColor: Int,
+        includePromotedChip: Boolean,
+    ): Notification {
         val builder = Notification.Builder(app, RemoteShellApp.CHANNEL_LIVE_STATUS)
             .setSmallIcon(R.drawable.ic_notif_zcode)
             .setColor(accentColor)
             .setContentTitle(app.getString(R.string.app_name))
             .setContentText(snapshot.publicLockscreenText)
             .setOngoing(!snapshot.state.isEnding)
-        if (Build.VERSION.SDK_INT >= 36) {
+        if (Build.VERSION.SDK_INT >= 36 && includePromotedChip) {
             snapshot.promotedChipText?.let { Api36LiveHelper.setShortChip(builder, it) }
         }
         return builder.build()
@@ -577,6 +594,7 @@ class LiveStatusNotifier(
             builder: Notification.Builder,
             snapshot: LiveStatusSnapshot,
             accentColor: Int,
+            includeChip: Boolean,
         ) {
             if (snapshot.state.isBusy) {
                 try {
@@ -591,7 +609,9 @@ class LiveStatusNotifier(
             } else {
                 builder.setStyle(Notification.BigTextStyle().bigText(snapshot.sanitizedDetail))
             }
-            snapshot.promotedChipText?.let { setShortChip(builder, it) }
+            if (includeChip) {
+                snapshot.promotedChipText?.let { setShortChip(builder, it) }
+            }
         }
 
         fun setShortChip(builder: Notification.Builder, chip: String) {

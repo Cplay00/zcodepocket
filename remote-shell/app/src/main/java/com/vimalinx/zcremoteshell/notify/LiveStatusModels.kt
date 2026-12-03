@@ -122,10 +122,23 @@ data class LiveCapabilityInfo(
     fun summaryText(forceHyperOsExtras: Boolean): String {
         val parts = mutableListOf<String>()
         if (android16LiveSupported) {
-            parts.add(if (android16LiveAllowed) "Android 16+ 实时活动：已授权" else "Android 16+ 实时活动：未授权")
+            val label = if (isXiaomiDevice && hyperOsProtocol >= 3) {
+                "Android 16+ / HyperOS 超级岛实时通知"
+            } else {
+                "Android 16+ 实时活动"
+            }
+            parts.add(
+                if (android16LiveAllowed) {
+                    "$label：已授权（活跃任务自动上岛/状态栏胶囊）"
+                } else {
+                    "$label：未授权（点击下方「实时通知权限设置」一键开启）"
+                },
+            )
         }
         if (isXiaomiDevice && hyperOsProtocol >= 1) {
             val focusState = when {
+                android16LiveSupported && android16LiveAllowed && !hyperOsCanShowFocus ->
+                    "HyperOS 焦点协议 (v$hyperOsProtocol)：已优先走原生实时更新通道"
                 hyperOsProtocol == 1 -> if (hyperOsCanShowFocus || forceHyperOsExtras) {
                     "HyperOS 焦点协议 (v1)：已按 v1 模板下发（国内版 HyperOS 1 需系统焦点白名单方可升级顶置焦点卡，未放行时以实时进度+计时通知呈现）"
                 } else {

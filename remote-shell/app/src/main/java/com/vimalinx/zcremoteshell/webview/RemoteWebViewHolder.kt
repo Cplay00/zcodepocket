@@ -323,6 +323,16 @@ class RemoteWebViewHolder(
         }
     }
 
+    /**
+     * Clears Chromium WebView HTTP/code disk caches without touching Cookies or LocalStorage login state.
+     */
+    fun clearWebViewDiskCache() {
+        mainHandler.post {
+            runCatching { webView?.clearCache(true) }
+            runCatching { activePopupWebView?.clearCache(true) }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun ensureWebView(hostActivity: Activity): WebView {
         webView?.let { return it }

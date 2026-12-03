@@ -167,6 +167,7 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
             binding.btnClearCache.isEnabled = false
             viewLifecycleOwner.lifecycleScope.launch {
                 app.assetCache.clearAllAsync()
+                app.webViewHolder.clearWebViewDiskCache()
                 if (_binding == null) return@launch
                 binding.btnClearCache.isEnabled = true
                 renderCacheTelemetryAsync()
@@ -274,6 +275,7 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
             val stats = app.assetCache.getStatsAsync()
             if (_binding == null) return@launch
             val diskReadable = Formatter.formatShortFileSize(requireContext(), stats.diskBytes)
+            val totalCacheReadable = Formatter.formatShortFileSize(requireContext(), stats.totalAppCacheBytes)
             val total = stats.assetHitCount + stats.assetMissCount
             val hitText = if (total > 0) {
                 "${stats.assetHitCount} / $total (${stats.hitRatePercent}%)"
@@ -281,10 +283,11 @@ class ControlPanelBottomSheet : BottomSheetDialogFragment() {
                 "0（等待页面请求）"
             }
             val htmlFlag = if (stats.hasCachedHtml) "已缓存 (瞬开命中 ${stats.htmlCacheHits} 次)" else "未缓存"
+            val compressHint = if (stats.compressedEntryCount > 0) " · GZIP 压缩" else ""
             binding.tvCacheTelemetry.text = buildString {
                 appendLine("本次静态资源命中：$hitText")
-                appendLine("磁盘缓存：${stats.assetEntryCount} 个模块 · $diskReadable")
-                appendLine("入口 HTML：$htmlFlag")
+                appendLine("静态磁盘缓存：${stats.assetEntryCount} 个模块 · $diskReadable$compressHint")
+                appendLine("应用总缓存：$totalCacheReadable · 入口 HTML：$htmlFlag")
                 append("版本检查：${stats.lastRevalidateStatus}")
             }
         }
