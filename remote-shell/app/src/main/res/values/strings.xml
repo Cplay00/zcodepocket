@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ZCode Remote Shell</string>
+    <string name="app_name_short">ZCode Shell</string>
+
+    <string name="shortcut_panel_short">控制面板</string>
+    <string name="shortcut_panel_long">打开 Shell 控制面板</string>
+    <string name="shortcut_scan_short">扫码配对</string>
+    <string name="shortcut_scan_long">扫描 ZCode 远控二维码</string>
+
+    <string name="onboarding_title">ZCode Remote Shell</string>
+    <string name="onboarding_subtitle">轻量常驻网页壳 · 本地静态加速\n自动跟进上游更新 · 切出不重载</string>
+    <string name="action_scan_qr">扫描电脑二维码</string>
+    <string name="action_paste_link">从剪贴板粘贴配对链接</string>
+    <string name="action_account_login">ZCode 账号直连（免扫码）</string>
+    <string name="action_connect_manual">使用该链接连接</string>
+    <string name="hint_paste_url">粘贴 https://zcode.z.ai/remote/v4?... 链接</string>
+    <string name="saved_devices_header">已保存的电脑</string>
+
+    <string name="scanner_title">扫描 ZCode 远控二维码</string>
+    <string name="scanner_hint">将桌面端 ZCode Remote 二维码置于框内</string>
+    <string name="scanner_invalid_qr">未识别为官方 ZCode 远控二维码</string>
+    <string name="scanner_camera_denied">未授予相机权限，可使用剪贴板粘贴配对链接</string>
+    <string name="scanner_torch">补光灯</string>
+    <string name="scanner_paste">粘贴链接</string>
+
+    <string name="update_banner_text">发现 ZCode Remote 新版本并已预热</string>
+    <string name="update_banner_apply">立即应用</string>
+
+    <string name="panel_title">Remote Shell 控制面板</string>
+    <string name="panel_refresh">强制刷新</string>
+    <string name="panel_scan_new">扫码新增</string>
+    <string name="panel_paste_new">粘贴链接</string>
+    <string name="panel_battery_settings">系统省电设置</string>
+    <string name="panel_check_update">检查远程更新</string>
+    <string name="panel_clear_cache">清理静态缓存</string>
+    <string name="panel_open_diagnostics">切换回配对页</string>
+
+    <string name="keep_alive_section">后台保活模式</string>
+    <string name="keep_alive_power_saver">省电</string>
+    <string name="keep_alive_smart">智能 15m</string>
+    <string name="keep_alive_long">长时挂机</string>
+
+    <string name="debounce_section">短切防重连缓冲（Visibility Shield）</string>
+    <string name="debounce_off">关闭</string>
+    <string name="debounce_20s">20 秒</string>
+    <string name="debounce_45s">45 秒</string>
+
+    <string name="swr_toggle">入口 HTML 瞬开缓存（SWR）</string>
+    <string name="notify_toggle">后台任务完成/审批提醒</string>
+    <string name="live_status_toggle">实时任务状态与焦点通知</string>
+    <string name="force_focus_toggle">HyperOS 附加焦点协议参数</string>
+    <string name="edge_handle_toggle">显示右侧微弱浮标</string>
+    <string name="panel_live_settings">实时通知权限设置</string>
+    <string name="panel_test_live">推送实时通知预览</string>
+
+    <string name="notif_channel_live_status">实时任务与焦点通知</string>
+    <string name="notif_channel_remote_events">远控任务提醒</string>
+    <string name="notif_keep_alive_title">ZCode 远控连接保活中</string>
+    <string name="notif_action_return">返回会话</string>
+    <string name="notif_action_stop">停止保活</string>
+
+    <string name="msg_clipboard_empty">剪贴板为空</string>
+    <string name="msg_invalid_link">链接无效：请使用桌面端生成的官方 https://zcode.z.ai/remote/v4 二维码或链接</string>
+    <string name="msg_cache_cleared">本地静态资源缓存已清空</string>
+    <string name="msg_up_to_date">当前已是最新 ZCode Remote 网页版本</string>
+    <string name="msg_renderer_recovered">检测到渲染进程被系统回收，已自动恢复会话</string>
+    <string name="msg_download_started">开始下载文件到系统下载目录</string>
+    <string name="msg_edge_handle_hidden">浮标已隐藏，可从通知栏或长按桌面图标打开控制面板</string>
+</resources>

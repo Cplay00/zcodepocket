@@ -53,9 +53,20 @@ yarn-error.*
 
 example
 
-# agent scratch
+# agent scratch & audit tools
 /.video_agent/
+/_agent_workspace/
+/.claude/
+/.mimosa/
+/remote-shell/.mimosa/
 
 # generated native folders
 /ios
 /android
+
+# remote-shell Gradle build outputs
+/remote-shell/.gradle/
+/remote-shell/build/
+/remote-shell/app/build/
+/remote-shell/local.properties
+/remote-shell/.idea/

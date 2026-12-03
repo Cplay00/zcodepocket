@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="shell_bg">#161616</color>
+    <color name="shell_surface">#1F1F22</color>
+    <color name="shell_surface_elevated">#2A2A2E</color>
+    <color name="shell_stroke">#29FFFFFF</color>
+    <color name="shell_text_primary">#F4F4F5</color>
+    <color name="shell_text_secondary">#A1A1AA</color>
+    <color name="shell_accent">#3B82F6</color>
+    <color name="shell_accent_on">#FFFFFF</color>
+    <color name="shell_accent_container">#1E2E4A</color>
+    <color name="shell_accent_container_on">#93C5FD</color>
+    <color name="shell_danger">#EF4444</color>
+    <color name="shell_success">#22C55E</color>
+    <color name="shell_banner_bg">#2563EB</color>
+    <color name="shell_banner_text">#FFFFFF</color>
+    <color name="shell_handle_fill">#73FFFFFF</color>
+</resources>

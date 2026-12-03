@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_control_panel"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_panel"
+        android:shortcutShortLabel="@string/shortcut_panel_short"
+        android:shortcutLongLabel="@string/shortcut_panel_long">
+        <intent
+            android:action="com.vimalinx.zcremoteshell.ACTION_OPEN_CONTROL_PANEL"
+            android:targetPackage="com.vimalinx.zcremoteshell"
+            android:targetClass="com.vimalinx.zcremoteshell.ui.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="scan_qr"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="com.vimalinx.zcremoteshell.ACTION_SCAN_QR"
+            android:targetPackage="com.vimalinx.zcremoteshell"
+            android:targetClass="com.vimalinx.zcremoteshell.ui.MainActivity" />
+    </shortcut>
+</shortcuts>
