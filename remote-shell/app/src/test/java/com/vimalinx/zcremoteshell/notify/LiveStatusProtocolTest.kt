@@ -118,4 +118,20 @@ class LiveStatusProtocolTest {
         val paramV2 = JSONObject(XiaomiFocusProtocol.buildParamJson(snap)).getJSONObject("param_v2")
         assertEquals("执行中 · 实时焦点通知预览", paramV2.getString("ticker"))
     }
+
+    @Test
+    fun rendersConciseSingleLineCapabilitySummaryOnHyperOs4() {
+        val info = LiveCapabilityInfo(
+            isXiaomiDevice = true,
+            hyperOsProtocol = 3,
+            hyperOsCanShowFocus = false,
+            android16LiveSupported = true,
+            android16LiveAllowed = true,
+            notificationsEnabled = true,
+        )
+        val summary = info.summaryText(forceHyperOsExtras = true)
+        assertEquals(1, summary.lines().size)
+        assertTrue(summary.contains("超级岛"))
+        assertTrue(summary.contains("已授权"))
+    }
 }

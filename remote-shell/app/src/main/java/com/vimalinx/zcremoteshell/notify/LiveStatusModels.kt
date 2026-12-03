@@ -123,32 +123,32 @@ data class LiveCapabilityInfo(
         val parts = mutableListOf<String>()
         if (android16LiveSupported) {
             val label = if (isXiaomiDevice && hyperOsProtocol >= 3) {
-                "Android 16+ / HyperOS 超级岛实时通知"
+                "HyperOS 超级岛 / 实时更新"
             } else {
                 "Android 16+ 实时活动"
             }
             parts.add(
                 if (android16LiveAllowed) {
-                    "$label：已授权（活跃任务自动上岛/状态栏胶囊）"
+                    "$label：已授权（活跃任务自动上岛）"
                 } else {
-                    "$label：未授权（点击下方「实时通知权限设置」一键开启）"
+                    "$label：未授权（点击下方按钮开启）"
                 },
             )
         }
         if (isXiaomiDevice && hyperOsProtocol >= 1) {
             val focusState = when {
                 android16LiveSupported && android16LiveAllowed && !hyperOsCanShowFocus ->
-                    "HyperOS 焦点协议 (v$hyperOsProtocol)：已优先走原生实时更新通道"
+                    null // Native promoted Live Updates already active; avoid redundant extra line
                 hyperOsProtocol == 1 -> if (hyperOsCanShowFocus || forceHyperOsExtras) {
-                    "HyperOS 焦点协议 (v1)：已按 v1 模板下发（国内版 HyperOS 1 需系统焦点白名单方可升级顶置焦点卡，未放行时以实时进度+计时通知呈现）"
+                    "HyperOS 焦点 (v1)：已下发 v1 模板（未在白名单时以实时进度+计时呈现）"
                 } else {
-                    "HyperOS 焦点协议 (v1)：未开启焦点参数，已使用原生实时进度+计时通知"
+                    "HyperOS 焦点 (v1)：未开启焦点参数，已使用实时进度+计时通知"
                 }
-                hyperOsCanShowFocus -> "HyperOS 焦点通知 (v$hyperOsProtocol)：系统已放行（param_v2 超级岛模板）"
-                forceHyperOsExtras -> "HyperOS 焦点协议 (v$hyperOsProtocol)：已下发 param_v2 模板（兼顾解锁模块 / 原生降级）"
-                else -> "HyperOS 焦点协议 (v$hyperOsProtocol)：未在系统白名单，已自动启用原生实时进度通知"
+                hyperOsCanShowFocus -> "HyperOS 焦点 (v$hyperOsProtocol)：系统已放行（param_v2 超级岛）"
+                forceHyperOsExtras -> "HyperOS 焦点 (v$hyperOsProtocol)：已下发 param_v2 模板"
+                else -> "HyperOS 焦点 (v$hyperOsProtocol)：未在白名单，使用原生实时进度通知"
             }
-            parts.add(focusState)
+            focusState?.let { parts.add(it) }
         } else if (!android16LiveSupported) {
             parts.add("实时通知模式：原生实时进度与计时通知")
         }

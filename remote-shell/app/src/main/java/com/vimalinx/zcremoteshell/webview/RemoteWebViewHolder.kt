@@ -104,6 +104,7 @@ class RemoteWebViewHolder(
     private var currentProfile: DeviceProfile? = null
     private var clearHistoryOnNextPageFinished = false
     private var needsDeferredRecoveryReload = false
+    private var returningToOfficialUntilElapsedMs = 0L
     private var recentCrashCount = 0
     private var lastCrashElapsedMs = 0L
 
@@ -149,14 +150,18 @@ class RemoteWebViewHolder(
     fun closePopupWebView() {
         mainHandler.post {
             val popup = activePopupWebView ?: return@post
+            val wrapper = popupContextWrapper
             activePopupWebView = null
-            popupContextWrapper?.baseContext = app.applicationContext
             popupContextWrapper = null
             runCatching { CookieManager.getInstance().flush() }
+            // Tear down and detach popup BEFORE resetting MutableContextWrapper.baseContext so Chromium
+            // AwContents unregisters its ComponentCallbacks from the original Activity, not Application.
             destroyPopupCleanly(popup)
+            wrapper?.baseContext = app.applicationContext
             hostCallbacks?.onClosePopupWebView()
-            // Re-sync main page theme & browser bar state after popup closes
+            // Re-sync main page theme, focus & browser bar state after popup closes
             webView?.let { mainView ->
+                runCatching { mainView.requestFocus() }
                 notifyMainPageState(mainView, mainView.url)
                 if (isOfficialHostUrl(mainView.url)) {
                     hostCallbacks?.onThemeChanged(runtimeState.themeSurface, runtimeState.themeColor)
@@ -168,12 +173,15 @@ class RemoteWebViewHolder(
     }
 
     private fun destroyPopupCleanly(popup: WebView) {
+        runCatching { popup.clearFocus() }
+        runCatching { popup.onPause() }
+        runCatching { popup.stopLoading() }
         runCatching { (popup.parent as? ViewGroup)?.removeView(popup) }
         runCatching {
-            popup.stopLoading()
             popup.webChromeClient = null
             popup.webViewClient = WebViewClient()
             popup.setDownloadListener(null)
+            popup.loadUrl("about:blank")
             popup.clearHistory()
             popup.removeAllViews()
             popup.destroy()
@@ -250,6 +258,9 @@ class RemoteWebViewHolder(
         val view = webView ?: return
         val profile = currentProfile ?: return
         closePopupWebView()
+        // Shield briefly against external pages' pending JS timers (e.g. geo-redirects) overriding return
+        returningToOfficialUntilElapsedMs = SystemClock.elapsedRealtime() + RETURN_TO_OFFICIAL_SHIELD_MS
+        view.stopLoading()
         view.loadUrl(profile.rawUrl)
     }
 
@@ -467,6 +478,18 @@ class RemoteWebViewHolder(
                 val scheme = uri.scheme?.lowercase().orEmpty()
                 return !(scheme == "about" || UrlSafetyGuard.isSafeUrl(uri.toString(), requireHttps = true))
             }
+            if (returningToOfficialUntilElapsedMs > 0L) {
+                if (SystemClock.elapsedRealtime() < returningToOfficialUntilElapsedMs) {
+                    if (!request.hasGesture() && !isOfficialHostUrl(uri.toString())) {
+                        return true
+                    }
+                    if (request.hasGesture()) {
+                        returningToOfficialUntilElapsedMs = 0L
+                    }
+                } else {
+                    returningToOfficialUntilElapsedMs = 0L
+                }
+            }
             return when (val decision = evaluateInAppNavigation(uri, request.hasGesture())) {
                 InAppRouteDecision.AllowInPlace -> false
                 is InAppRouteDecision.LoadUpgradedHttps -> {
@@ -488,6 +511,9 @@ class RemoteWebViewHolder(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
+            if (isOfficialHostUrl(url)) {
+                returningToOfficialUntilElapsedMs = 0L
+            }
             notifyMainPageState(view, url)
         }
 
@@ -605,12 +631,13 @@ class RemoteWebViewHolder(
      */
     @SuppressLint("SetJavaScriptEnabled")
     private fun createInAppPopupWebView(): WebView {
-        // Tear down any previous popup cleanly before opening the new one
+        // Tear down any previous popup cleanly BEFORE resetting its MutableContextWrapper baseContext
         activePopupWebView?.let { existing ->
+            val oldWrapper = popupContextWrapper
             activePopupWebView = null
-            popupContextWrapper?.baseContext = app.applicationContext
             popupContextWrapper = null
             destroyPopupCleanly(existing)
+            oldWrapper?.baseContext = app.applicationContext
         }
 
         val hostCtx = attachedActivity ?: app.applicationContext
@@ -1045,6 +1072,7 @@ class RemoteWebViewHolder(
     companion object {
         private const val CRASH_WINDOW_MS = 30_000L
         private const val MAX_AUTO_CRASH_RETRIES = 2
+        private const val RETURN_TO_OFFICIAL_SHIELD_MS = 3_500L
         private const val MAX_DOWNLOAD_REDIRECTS = 5
         private const val MAX_DOWNLOAD_BYTES = 100L * 1024L * 1024L
     }

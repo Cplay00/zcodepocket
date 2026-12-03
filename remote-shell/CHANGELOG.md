@@ -23,8 +23,8 @@ All notable changes to **ZCode Remote Shell** (`com.vimalinx.zcremoteshell`) are
 - **真实任务运行态精准识别**：修正 `DocumentStartBridge` 对 ZCode Remote v4.1.2 任务行选择器（`[data-task-item-key] .animate-spin` / `[data-testid^="task-item-"] .animate-spin`），并从 `.task-title-marquee-track > span` 精准提取真实任务标题。
 - **中国区 / 全球区 OAuth 闭环与状态栏配色**：支持 `zchat.z.ai` 与 `chat.z.ai` 在主 WebView 内完成授权并动态匹配浅/深色状态栏图标。
 - **右侧浮标避让 HyperOS 返回手势**：默认位置上移至屏幕右侧中上区（`0.24f`，高于 HyperOS `GestureStubRight` 热区），扩大触控区至 `36dp × 68dp`，保留 AOSP `systemGestureExclusionRects` 兼容其他机型，仅纵向拖动时持久化位置。
-- **控制面板与扫码页打磨**：控制面板延后至 `post` 展开消除 `requestLayout() during layout` 警告并适配底部导航栏安全区；扫码页固定亮色状态栏图标并在 `finish()`/`onStop()` 提前释放 CameraX，消除 `BufferQueue has been abandoned` 日志。
-- **浮层 WebView 内存卫生**：关闭浮层前解绑 `webChromeClient`、`webViewClient`、`DownloadListener` 并清理视图树，确认关闭后 `WebViews` 严格回落至 `1`。
+- **控制面板与扫码页打磨**：控制面板延后至 `post` 展开消除 `requestLayout() during layout` 警告、精简 HyperOS 4 能力说明并适配底部导航栏安全区；扫码页固定亮色状态栏图标并在 `finish()`/`onStop()` 提前置空 `Preview.surfaceProvider` 并释放 CameraX，消除 `BufferQueue has been abandoned` 日志及 `QrScannerActivity` 泄漏（`Activities` 严格回落至 `1`）。
+- **浮层 WebView 内存卫生与防重定向抢占**：修正关闭浮层前必须先完成 `WebView` 卸载与 `destroy()` 再重置 `MutableContextWrapper.baseContext` 的销毁顺序，避免 Chromium `AwContents` 无法从 `MainActivity.mCallbacksController` 注销导致 Android 17 / HyperOS 4 浮层滞留（实测关闭后 `WebViews` 严格回落至 `1`）；「返回 ZCode」按钮增加短时非手势重定向屏蔽，防止外站自动定时跳转抢占返回。
 
 ---
 

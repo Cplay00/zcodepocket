@@ -48,6 +48,7 @@ class QrScannerActivity : AppCompatActivity() {
     private lateinit var cameraExecutor: ExecutorService
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var previewUseCase: Preview? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var camera: Camera? = null
     private var torchEnabled = false
@@ -164,8 +165,11 @@ class QrScannerActivity : AppCompatActivity() {
     }
 
     private fun releaseCamera() {
+        // Clear Preview.surfaceProvider first so CameraX's cached UseCaseConfig cannot retain PreviewView/Activity
+        runCatching { previewUseCase?.surfaceProvider = null }
         runCatching { imageAnalysis?.clearAnalyzer() }
         runCatching { cameraProvider?.unbindAll() }
+        previewUseCase = null
         imageAnalysis = null
         camera = null
     }
@@ -209,6 +213,7 @@ class QrScannerActivity : AppCompatActivity() {
             val preview = Preview.Builder().build().apply {
                 surfaceProvider = binding.cameraPreview.surfaceProvider
             }
+            previewUseCase = preview
 
             val resolutionSelector = ResolutionSelector.Builder()
                 .setResolutionStrategy(
